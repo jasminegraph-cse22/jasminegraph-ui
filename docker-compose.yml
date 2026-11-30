@@ -34,8 +34,13 @@ services:
         condition: service_healthy
     volumes:
       - /var/tmp/jasminegraph-ui-backend:/app/caches
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
       - POSTGRES_URL=postgresql://admin:admin_password@postgres:5432/jasminegraphdb
+      - LOKI_URL=http://jasminegraph-loki-1:3100
+      - PUSHGATEWAY_URL=http://jasminegraph-pushgateway-1:9091
+      - PROMETHEUS_URL=${PROMETHEUS_URL:-}
+      - DOCKER_SOCKET_PATH=/var/run/docker.sock
     networks:
       # default keeps backend reachable from frontend/postgres by service name;
       # jasminenet lets it reach the cluster's Kafka broker (advertised as 172.28.5.x)

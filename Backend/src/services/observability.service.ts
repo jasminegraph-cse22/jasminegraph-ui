@@ -23,6 +23,43 @@ import {
   IClusterLogsFilter,
   ClusterPlatformType,
 } from "../models/observability.model";
+import { discoverClusterRuntime } from "./telemetry/runtime.adapter";
+import {
+  fetchNodeUsageFromPrometheus,
+  fetchAggregateMetricsFromPrometheus,
+  fetchNetworkLinksFromPrometheus,
+  IPrometheusNodeUsage,
+} from "./telemetry/prometheus.adapter";
+import { fetchLokiLogs } from "./telemetry/loki.adapter";
+
+/**
+ * Overlays live Prometheus / Pushgateway CPU & memory percentages onto discovered nodes.
+ */
+function mergePrometheusUsage(
+  nodes: INodeMetric[],
+  usageMap: Record<string, IPrometheusNodeUsage> | null
+): INodeMetric[] {
+  if (!usageMap) return nodes;
+  return nodes.map((node) => {
+    const live =
+      usageMap[node.podName || ""] ||
+      usageMap[node.containerName || ""] ||
+      usageMap[node.nodeId] ||
+      usageMap[node.ipAddress];
+    if (!live) return node;
+    return {
+      ...node,
+      cpuPercent: live.cpuPercent,
+      memoryPercent: live.memoryPercent,
+      status:
+        node.status === "Down"
+          ? "Down"
+          : live.cpuPercent >= 85
+          ? "Degraded"
+          : "Healthy",
+    };
+  });
+}
 
 /**
  * Detects cluster platform mode (Kubernetes vs Docker) based on cluster metadata.
@@ -322,6 +359,8 @@ function generateDeploymentSummary(
 
 /**
  * Service API: Returns full cluster overview for Page 1 (Cluster Details).
+ * Queries live Kubernetes/Docker runtime and Prometheus/Pushgateway telemetry,
+ * falling back to baseline cluster-aware data when live sources are unavailable.
  */
 export async function getClusterOverviewService(
   clusterId: number
@@ -329,10 +368,27 @@ export async function getClusterOverviewService(
   const cluster = await getClusterByIdRepo(clusterId);
   if (!cluster) return null;
 
-  const platform = detectPlatform(cluster);
-  const { masterNodes, workerNodes } = generateNodeMetrics(cluster, platform);
-  const networkLinks = generateNetworkLinks(platform);
-  const { summary, aggregateMetrics } = generateDeploymentSummary(platform);
+  const [runtime, promUsage, promLinks, promAggregate] = await Promise.all([
+    discoverClusterRuntime(cluster.host),
+    fetchNodeUsageFromPrometheus(),
+    fetchNetworkLinksFromPrometheus(),
+    fetchAggregateMetricsFromPrometheus(),
+  ]);
+
+  const platform = runtime?.platform ?? detectPlatform(cluster);
+  const baselineNodes = runtime ? null : generateNodeMetrics(cluster, platform);
+  const masterNodes = mergePrometheusUsage(
+    runtime?.masterNodes ?? baselineNodes!.masterNodes,
+    promUsage
+  );
+  const workerNodes = mergePrometheusUsage(
+    runtime?.workerNodes ?? baselineNodes!.workerNodes,
+    promUsage
+  );
+  const networkLinks = promLinks ?? generateNetworkLinks(platform);
+  const baselineDeployment = generateDeploymentSummary(platform);
+  const deploymentSummary = runtime?.deploymentSummary ?? baselineDeployment.summary;
+  const aggregateMetrics = promAggregate ?? baselineDeployment.aggregateMetrics;
 
   return {
     clusterId: cluster.id,
@@ -346,7 +402,7 @@ export async function getClusterOverviewService(
     masterNodes,
     workerNodes,
     networkLinks,
-    deploymentSummary: summary,
+    deploymentSummary,
     aggregateMetrics,
   };
 }
@@ -360,8 +416,24 @@ export async function getNodeMetricsService(
   const cluster = await getClusterByIdRepo(clusterId);
   if (!cluster) return null;
 
-  const platform = detectPlatform(cluster);
-  return generateNodeMetrics(cluster, platform);
+  const [runtime, promUsage] = await Promise.all([
+    discoverClusterRuntime(cluster.host),
+    fetchNodeUsageFromPrometheus(),
+  ]);
+
+  const platform = runtime?.platform ?? detectPlatform(cluster);
+  const baselineNodes = runtime ? null : generateNodeMetrics(cluster, platform);
+
+  return {
+    masterNodes: mergePrometheusUsage(
+      runtime?.masterNodes ?? baselineNodes!.masterNodes,
+      promUsage
+    ),
+    workerNodes: mergePrometheusUsage(
+      runtime?.workerNodes ?? baselineNodes!.workerNodes,
+      promUsage
+    ),
+  };
 }
 
 /**
@@ -373,7 +445,13 @@ export async function getNetworkTopologyService(
   const cluster = await getClusterByIdRepo(clusterId);
   if (!cluster) return null;
 
-  const platform = detectPlatform(cluster);
+  const [runtime, promLinks] = await Promise.all([
+    discoverClusterRuntime(cluster.host),
+    fetchNetworkLinksFromPrometheus(),
+  ]);
+
+  if (promLinks) return promLinks;
+  const platform = runtime?.platform ?? detectPlatform(cluster);
   return generateNetworkLinks(platform);
 }
 
@@ -386,21 +464,36 @@ export async function getDeploymentMetricsService(
   const cluster = await getClusterByIdRepo(clusterId);
   if (!cluster) return null;
 
-  const platform = detectPlatform(cluster);
-  const { summary, aggregateMetrics } = generateDeploymentSummary(platform);
-  const { masterNodes, workerNodes } = generateNodeMetrics(cluster, platform);
+  const [runtime, promUsage, promAggregate] = await Promise.all([
+    discoverClusterRuntime(cluster.host),
+    fetchNodeUsageFromPrometheus(),
+    fetchAggregateMetricsFromPrometheus(),
+  ]);
+
+  const platform = runtime?.platform ?? detectPlatform(cluster);
+  const baselineDeployment = generateDeploymentSummary(platform);
+  const baselineNodes = runtime ? null : generateNodeMetrics(cluster, platform);
+  const masterNodes = mergePrometheusUsage(
+    runtime?.masterNodes ?? baselineNodes!.masterNodes,
+    promUsage
+  );
+  const workerNodes = mergePrometheusUsage(
+    runtime?.workerNodes ?? baselineNodes!.workerNodes,
+    promUsage
+  );
 
   return {
     clusterId: cluster.id,
     platform,
-    summary,
-    aggregateMetrics,
+    summary: runtime?.deploymentSummary ?? baselineDeployment.summary,
+    aggregateMetrics: promAggregate ?? baselineDeployment.aggregateMetrics,
     nodes: [...masterNodes, ...workerNodes],
   };
 }
 
 /**
- * Service API: Returns queryable cluster logs.
+ * Service API: Returns queryable cluster logs from Grafana Loki,
+ * falling back to baseline logs when Loki has no matching engine entries.
  */
 export async function getClusterLogsService(
   clusterId: number,
@@ -408,6 +501,11 @@ export async function getClusterLogsService(
 ): Promise<IClusterLogEntry[] | null> {
   const cluster = await getClusterByIdRepo(clusterId);
   if (!cluster) return null;
+
+  const liveLogs = await fetchLokiLogs(cluster.name, filters);
+  if (liveLogs && liveLogs.length > 0) {
+    return liveLogs;
+  }
 
   const sampleLogs: IClusterLogEntry[] = [
     { timestamp: "2026-10-21T11:10:02Z", level: "INFO", node: "master-0", msg: "JasmineGraph Master service started on port 7777" },
