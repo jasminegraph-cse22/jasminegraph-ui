@@ -1,0 +1,128 @@
+/**
+ * Copyright 2026 JasmineGraph Team
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+const { test, expect } = require('@playwright/test');
+const { getTestCluster } = require('../../utils/test-user-util');
+
+test.describe('Cluster Observability E2E Verification', () => {
+  test('should load all 5 observability views with live backend API and no infinite loops', async ({ page }) => {
+    const { id: clusterId } = getTestCluster();
+    const pageErrors = [];
+    const observabilityResponses = [];
+
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    page.on('response', (res) => {
+      if (res.url().includes(`/backend/clusters/${clusterId}/observability`)) {
+        observabilityResponses.push({
+          url: res.url(),
+          status: res.status(),
+        });
+      }
+    });
+
+    // 1. Cluster Overview (/clusters/:id)
+    const overviewResponsePromise = page.waitForResponse(
+      (res) =>
+        res.url().endsWith(`/backend/clusters/${clusterId}/observability`) &&
+        res.request().method() === 'GET'
+    );
+    await page.goto(`/clusters/${clusterId}`);
+    const overviewResponse = await overviewResponsePromise;
+    expect(overviewResponse.status()).toBe(200);
+
+    await expect(page.getByText('Cluster ID')).toBeVisible();
+    await expect(page.getByText('JasmineGraph Version')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Master Nodes' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Worker Nodes' })).toBeVisible();
+    await expect(page.locator('.ant-table-tbody tr').first()).toBeVisible();
+
+    // Verify no infinite request loop on overview page
+    const countAfterLoad = observabilityResponses.length;
+    await page.waitForTimeout(1500);
+    expect(observabilityResponses.length).toBeLessThanOrEqual(countAfterLoad + 1);
+
+    // 2. Instance -> Node Details (/clusters/:id/instance)
+    const instanceResponsePromise = page.waitForResponse(
+      (res) =>
+        res.url().endsWith(`/backend/clusters/${clusterId}/observability`) &&
+        res.request().method() === 'GET'
+    );
+    await page.goto(`/clusters/${clusterId}/instance`);
+    const instanceResponse = await instanceResponsePromise;
+    expect(instanceResponse.status()).toBe(200);
+
+    await expect(page.getByRole('heading', { name: 'Node Details' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Node Details' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Network Connectivity' })).toBeVisible();
+    await expect(page.getByText(/master-0|jg-master/i).first()).toBeVisible();
+
+    // 3. Instance -> Network Connectivity sub-tab
+    await page.getByRole('button', { name: 'Network Connectivity' }).click();
+    await expect(page.locator('svg').first()).toBeVisible();
+    await expect(page.locator('.ant-table-tbody tr').first()).toBeVisible();
+
+    // 4. Deployment (/clusters/:id/deployment)
+    const deploymentResponsePromise = page.waitForResponse(
+      (res) =>
+        res.url().endsWith(`/backend/clusters/${clusterId}/observability`) &&
+        res.request().method() === 'GET'
+    );
+    await page.goto(`/clusters/${clusterId}/deployment`);
+    const deploymentResponse = await deploymentResponsePromise;
+    expect(deploymentResponse.status()).toBe(200);
+
+    await expect(page.getByRole('heading', { name: 'Deployment' })).toBeVisible();
+    await expect(page.getByText('Image tag')).toBeVisible();
+    await expect(page.getByText('Aggregate CPU — last 30 min')).toBeVisible();
+    await expect(page.getByText('Aggregate Memory — last 30 min')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^(Pods|Containers)$/ })).toBeVisible();
+    await expect(page.locator('.ant-table-tbody tr').first()).toBeVisible();
+
+    // 5. Cluster Logs (/clusters/:id/logs)
+    const logsResponsePromise = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/backend/clusters/${clusterId}/observability/logs`) &&
+        res.request().method() === 'GET'
+    );
+    await page.goto(`/clusters/${clusterId}/logs`);
+    const logsResponse = await logsResponsePromise;
+    expect(logsResponse.status()).toBe(200);
+
+    await expect(page.getByRole('heading', { name: 'Cluster Logs' })).toBeVisible();
+    await expect(page.getByText(/Master service started|Worker node registered/i).first()).toBeVisible();
+
+    // Test search filtering (matches live backend log text, not frontend mock fallback)
+    const searchInput = page.getByPlaceholder('Search log output...');
+    await searchInput.fill('Elevated CPU');
+    await expect(page.getByText(/Elevated CPU threshold/i)).toBeVisible();
+    await searchInput.clear();
+
+    // Test Refresh button triggers a live logs request
+    const refreshLogsPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/backend/clusters/${clusterId}/observability/logs`) &&
+        res.request().method() === 'GET'
+    );
+    await page.getByRole('button', { name: /Refresh/i }).click();
+    const refreshLogsResponse = await refreshLogsPromise;
+    expect(refreshLogsResponse.status()).toBe(200);
+
+    await expect(page.getByRole('button', { name: /Export/i })).toBeVisible();
+
+    // Assert zero uncaught page errors and all observability API responses were HTTP 200
+    expect(pageErrors).toEqual([]);
+    for (const r of observabilityResponses) {
+      expect(r.status).toBe(200);
+    }
+  });
+});
