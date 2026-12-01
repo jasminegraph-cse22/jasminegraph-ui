@@ -64,7 +64,7 @@ async function fetchDockerContainerStats(
   containerId: string
 ): Promise<{ cpuPercent: number; memoryPercent: number }> {
   try {
-    const res = await axios.get(`/containers/${containerId}/stats`, {
+    const res = await axios.get(`http://localhost/containers/${containerId}/stats`, {
       socketPath: DOCKER_SOCKET_PATH,
       params: { stream: false },
       timeout: RUNTIME_TIMEOUT_MS,
@@ -103,7 +103,7 @@ async function discoverDockerRuntime(
   if (!fs.existsSync(DOCKER_SOCKET_PATH)) return null;
 
   try {
-    const res = await axios.get("/containers/json", {
+    const res = await axios.get("http://localhost/containers/json", {
       socketPath: DOCKER_SOCKET_PATH,
       params: { all: 1 },
       timeout: RUNTIME_TIMEOUT_MS,
