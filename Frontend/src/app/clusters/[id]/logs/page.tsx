@@ -49,6 +49,8 @@ export default function LogsPage({ params }: { params: { id: string } }) {
     fetchLogs();
   }, [fetchLogs]);
 
+  const availableNodes = Array.from(new Set(logs.map((l) => l.node))).sort();
+
   const filteredLogs = logs.filter((log) => {
     if (selectedNode !== "all" && log.node !== selectedNode) return false;
     if (logLevel !== "all" && log.level !== logLevel) return false;
@@ -87,13 +89,10 @@ export default function LogsPage({ params }: { params: { id: string } }) {
           <Select
             value={selectedNode}
             onChange={setSelectedNode}
-            style={{ width: 150 }}
+            style={{ width: 170 }}
             options={[
               { value: "all", label: "All Nodes" },
-              { value: "master-0", label: "master-0" },
-              { value: "worker-0", label: "worker-0" },
-              { value: "worker-1", label: "worker-1" },
-              { value: "worker-2", label: "worker-2" },
+              ...availableNodes.map((node) => ({ value: node, label: node })),
             ]}
           />
           <Select

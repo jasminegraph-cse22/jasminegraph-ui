@@ -179,32 +179,32 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
           <div>
             <div className="text-slate-400 font-medium mb-1">Host</div>
             <div className="font-mono text-slate-800 text-xs truncate" title={observabilityData?.host}>
-              {observabilityData?.host || "jasminegraph-master-service"}
+              {observabilityData?.host || "—"}
             </div>
           </div>
           <div>
             <div className="text-slate-400 font-medium mb-1">JasmineGraph Version</div>
             <div className="font-mono text-slate-800 text-xs">
-              {observabilityData?.version || "v1.21.101"}
+              {observabilityData?.version || "—"}
             </div>
           </div>
           <div>
             <div className="text-slate-400 font-medium mb-1">Platform</div>
             <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 border border-blue-200 text-blue-700">
               <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-              <span>{observabilityData?.platform || "Kubernetes"}</span>
+              <span>{observabilityData?.platform || "—"}</span>
             </div>
           </div>
           <div>
             <div className="text-slate-400 font-medium mb-1">Number of Workers</div>
             <div className="font-semibold text-slate-800 text-sm">
-              {observabilityData?.workerCount ?? 3}
+              {observabilityData?.workerCount ?? 0}
             </div>
           </div>
           <div>
             <div className="text-slate-400 font-medium mb-1">Number of Partitions</div>
             <div className="font-semibold text-slate-800 text-sm">
-              {observabilityData?.partitionCount ?? 12}
+              {observabilityData?.partitionCount ?? 0}
             </div>
           </div>
         </div>

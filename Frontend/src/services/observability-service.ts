@@ -19,32 +19,28 @@ import {
   IAggregateResourceMetrics,
   ILogEntry,
 } from "@/types/observability-types";
-import { getMockObservabilityByClusterId } from "@/data/mock-observability-data";
 import { authApi } from "./axios";
 
 /**
- * Service to fetch cluster observability metrics.
- * Calls live backend API under /backend/clusters/:id/observability and
- * transparently falls back to mock data if the API is unreachable or cluster is simulated.
+ * Service to fetch live cluster observability metrics and logs
+ * from /backend/clusters/:id/observability endpoints.
  */
 
 export async function getClusterObservabilityMetrics(
   clusterId: string | number,
   token?: string | null
-): Promise<IClusterObservabilityData> {
+): Promise<IClusterObservabilityData | null> {
   try {
     const config: any = {};
     if (token) {
       config.headers = { Authorization: `Bearer ${token}` };
     }
     const res = await authApi.get(`/backend/clusters/${clusterId}/observability`, config);
-    if (res?.data?.data) {
-      return res.data.data;
-    }
+    return res?.data?.data ?? null;
   } catch (err) {
-    console.warn(`[Observability] Live API unavailable for cluster ${clusterId}, using mock data:`, err);
+    console.error(`[Observability] Failed to fetch overview for cluster ${clusterId}:`, err);
+    return null;
   }
-  return getMockObservabilityByClusterId(clusterId);
 }
 
 export async function getNodeMetrics(
@@ -61,13 +57,9 @@ export async function getNodeMetrics(
       return res.data.data;
     }
   } catch (err) {
-    // Fall back to overview metrics
+    console.error(`[Observability] Failed to fetch nodes for cluster ${clusterId}:`, err);
   }
-  const data = await getClusterObservabilityMetrics(clusterId, token);
-  return {
-    masterNodes: data.masterNodes,
-    workerNodes: data.workerNodes,
-  };
+  return { masterNodes: [], workerNodes: [] };
 }
 
 export async function getNetworkTopologyMetrics(
@@ -84,17 +76,16 @@ export async function getNetworkTopologyMetrics(
       return res.data.data.links;
     }
   } catch (err) {
-    // Fall back to overview metrics
+    console.error(`[Observability] Failed to fetch network links for cluster ${clusterId}:`, err);
   }
-  const data = await getClusterObservabilityMetrics(clusterId, token);
-  return data.networkLinks;
+  return [];
 }
 
 export async function getDeploymentMetrics(
   clusterId: string | number,
   token?: string | null
 ): Promise<{
-  summary: IDeploymentSummary;
+  summary: IDeploymentSummary | null;
   aggregate: IAggregateResourceMetrics;
   nodes: INodeMetric[];
 }> {
@@ -106,19 +97,23 @@ export async function getDeploymentMetrics(
     const res = await authApi.get(`/backend/clusters/${clusterId}/observability/deployment`, config);
     if (res?.data?.data) {
       return {
-        summary: res.data.data.summary,
-        aggregate: res.data.data.aggregateMetrics,
-        nodes: res.data.data.nodes,
+        summary: res.data.data.summary ?? null,
+        aggregate: res.data.data.aggregateMetrics ?? {
+          cpuCurrent: 0,
+          cpuHistory: [],
+          memoryCurrent: 0,
+          memoryHistory: [],
+        },
+        nodes: res.data.data.nodes ?? [],
       };
     }
   } catch (err) {
-    // Fall back to overview metrics
+    console.error(`[Observability] Failed to fetch deployment for cluster ${clusterId}:`, err);
   }
-  const data = await getClusterObservabilityMetrics(clusterId, token);
   return {
-    summary: data.deploymentSummary,
-    aggregate: data.aggregateMetrics,
-    nodes: [...data.masterNodes, ...data.workerNodes],
+    summary: null,
+    aggregate: { cpuCurrent: 0, cpuHistory: [], memoryCurrent: 0, memoryHistory: [] },
+    nodes: [],
   };
 }
 
@@ -141,15 +136,7 @@ export async function getClusterLogs(
       return res.data.data.logs;
     }
   } catch (err) {
-    console.warn(`[Observability] Logs API unavailable for cluster ${clusterId}, using default logs:`, err);
+    console.error(`[Observability] Failed to fetch logs for cluster ${clusterId}:`, err);
   }
-  return [
-    { timestamp: "2026-10-15T07:10:02Z", level: "INFO", node: "master-0", msg: "JasmineGraph Master service started on port 7777" },
-    { timestamp: "2026-10-15T07:10:05Z", level: "INFO", node: "worker-0", msg: "Worker node registered with master at 10.42.0.15" },
-    { timestamp: "2026-10-15T07:10:06Z", level: "INFO", node: "worker-1", msg: "Worker node registered with master at 10.42.0.16" },
-    { timestamp: "2026-10-15T07:10:08Z", level: "INFO", node: "worker-2", msg: "Worker node registered with master at 10.42.0.17" },
-    { timestamp: "2026-10-15T07:12:30Z", level: "INFO", node: "master-0", msg: "Partition distribution verified across 3 workers" },
-    { timestamp: "2026-10-15T07:15:42Z", level: "WARN", node: "worker-2", msg: "High CPU threshold reached: 88% utilization on partition 7" },
-    { timestamp: "2026-10-15T07:18:10Z", level: "INFO", node: "master-0", msg: "Heartbeat response received from worker-0, worker-1, worker-2" },
-  ];
+  return [];
 }

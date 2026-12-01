@@ -155,11 +155,17 @@ export default function InstancePage({ params }: { params: { id: string } }) {
 
       {/* Sub-view 1: Node Cards Grid (Page 2) */}
       {activeSubView === "nodes" && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {allNodes.map((node) => (
-            <NodeCard key={node.nodeId} node={node} />
-          ))}
-        </div>
+        allNodes.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {allNodes.map((node) => (
+              <NodeCard key={node.nodeId} node={node} />
+            ))}
+          </div>
+        ) : (
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-10 text-center text-sm text-slate-500">
+            No live compute nodes detected for this cluster.
+          </div>
+        )
       )}
 
       {/* Sub-view 2: Network Connectivity (Page 3) */}

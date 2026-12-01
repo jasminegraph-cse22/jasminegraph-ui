@@ -212,46 +212,46 @@ export default function DeploymentPage({ params }: { params: { id: string } }) {
           <>
             <DeploymentStatCard
               label="Namespace"
-              value={summary?.namespace || "jasminegraph"}
-              subText={summary?.namespaceDescription || "default cluster namespace"}
+              value={summary?.namespace || "—"}
+              subText={summary?.namespaceDescription || "Kubernetes namespace"}
             />
             <DeploymentStatCard
               label="Workload kind"
-              value={summary?.workloadKind || "StatefulSet"}
-              subText={summary?.workloadReplicasSummary || "1 master + 3 worker replicas"}
+              value={summary?.workloadKind || "—"}
+              subText={summary?.workloadReplicasSummary || "No active replicas detected"}
             />
             <DeploymentStatCard
               label="Image tag"
-              value={summary?.imageTag || "jasminegraph:2.4.1"}
-              subText={summary?.imageSource || "pulled from ghcr.io"}
+              value={summary?.imageTag || "—"}
+              subText={summary?.imageSource || "Unavailable"}
             />
             <DeploymentStatCard
               label="Pods ready"
-              value={summary?.unitsReadyText || "4 / 4"}
-              subText={summary?.unitsSubText || "0 restarts (24h)"}
+              value={summary?.unitsReadyText || "0 / 0"}
+              subText={summary?.unitsSubText || "No live pods detected"}
             />
           </>
         ) : (
           <>
             <DeploymentStatCard
               label="Docker network"
-              value={summary?.dockerNetwork || "jasminenet"}
-              subText={summary?.dockerNetworkType || "bridge network"}
+              value={summary?.dockerNetwork || "—"}
+              subText={summary?.dockerNetworkType || "Docker network"}
             />
             <DeploymentStatCard
               label="Compose project"
-              value={summary?.composeProject || "jasminegraph"}
-              subText={summary?.composeContainersSummary || "1 master + 2 worker containers"}
+              value={summary?.composeProject || "—"}
+              subText={summary?.composeContainersSummary || "No active containers detected"}
             />
             <DeploymentStatCard
               label="Image tag"
-              value={summary?.imageTag || "jasminegraph:2.4.1"}
-              subText={summary?.imageSource || "built locally"}
+              value={summary?.imageTag || "—"}
+              subText={summary?.imageSource || "Unavailable"}
             />
             <DeploymentStatCard
               label="Containers up"
-              value={summary?.unitsReadyText || "2 / 3"}
-              subText={summary?.unitsSubText || "1 exited (see below)"}
+              value={summary?.unitsReadyText || "0 / 0"}
+              subText={summary?.unitsSubText || "No live containers detected"}
             />
           </>
         )}

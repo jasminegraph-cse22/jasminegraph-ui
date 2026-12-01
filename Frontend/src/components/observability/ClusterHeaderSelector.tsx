@@ -16,7 +16,6 @@
 import React, { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useDispatch } from "react-redux";
-import { useAppSelector } from "@/redux/hook";
 import { set_Selected_Cluster } from "@/redux/features/clusterData";
 import { IClusterDetails } from "@/types/cluster-types";
 import { getAllClusters } from "@/services/cluster-service";
@@ -33,70 +32,46 @@ export default function ClusterHeaderSelector({
   const pathname = usePathname();
   const dispatch = useDispatch();
   const { getSrvAccessToken } = useAccessToken();
-  const { selectedCluster } = useAppSelector((state) => state.clusterData);
 
-  // Available clusters list
-  const [clustersList, setClustersList] = useState<Array<{ id: number; name: string; platform: string }>>([
-    { id: 7, name: "prod-graph-01", platform: "Kubernetes" },
-    { id: 8, name: "staging-graph-02", platform: "Docker" },
-  ]);
+  const [clustersList, setClustersList] = useState<IClusterDetails[]>([]);
 
   useEffect(() => {
+    let isMounted = true;
     async function loadClusters() {
       try {
         const token = getSrvAccessToken();
         if (!token) return;
         const res = await getAllClusters(token);
-        if (res?.data && Array.isArray(res.data) && res.data.length > 0) {
-          const mapped = res.data.map((c: IClusterDetails) => ({
-            id: c.id,
-            name: c.name,
-            platform: c.id === 8 ? "Docker" : "Kubernetes",
-          }));
-          // Ensure both 7 and 8 exist for mockup if not in backend yet
-          const has7 = mapped.some((c: any) => c.id === 7);
-          const has8 = mapped.some((c: any) => c.id === 8);
-          if (!has7) mapped.unshift({ id: 7, name: "prod-graph-01", platform: "Kubernetes" });
-          if (!has8) mapped.push({ id: 8, name: "staging-graph-02", platform: "Docker" });
-          setClustersList(mapped);
+        if (isMounted && res?.data && Array.isArray(res.data)) {
+          setClustersList(res.data);
         }
       } catch (e) {
-        // Fallback to initial mockup list
+        console.error("[ClusterHeaderSelector] Failed to load clusters:", e);
       }
     }
     loadClusters();
-  }, []);
+    return () => {
+      isMounted = false;
+    };
+  }, [getSrvAccessToken]);
 
-  const handleSelectCluster = (targetCluster: { id: number; name: string; platform: string }) => {
-    // Determine the current subpath: e.g. /clusters/7/instance -> /instance
+  const handleSelectCluster = (targetCluster: IClusterDetails) => {
     const pathParts = pathname.split("/");
-    const subRoute = pathParts.slice(3).join("/"); // e.g. "instance" or "deployment" or ""
+    const subRoute = pathParts.slice(3).join("/");
 
     const nextPath = subRoute
       ? `/clusters/${targetCluster.id}/${subRoute}`
       : `/clusters/${targetCluster.id}`;
 
-    // Update Redux state
-    const clusterObj: IClusterDetails = {
-      id: targetCluster.id,
-      name: targetCluster.name,
-      description:
-        targetCluster.id === 7
-          ? "Primary analytics cluster — social graph, EU region."
-          : "Staging cluster for integration tests — local docker compose.",
-      host: targetCluster.id === 7 ? "jasminegraph-master-service" : "jasminegraph-docker-host",
-      port: 7777,
-      user_ids: [],
-      cluster_owner: "admin",
-      created_at: "2026-01-01",
-      updated_at: "2026-01-01",
-      status: true,
-    };
-    dispatch(set_Selected_Cluster(clusterObj));
+    dispatch(set_Selected_Cluster(targetCluster));
     localStorage.setItem("selectedCluster", String(targetCluster.id));
 
     router.push(nextPath);
   };
+
+  if (clustersList.length === 0) {
+    return null;
+  }
 
   const activeId = Number(currentClusterId);
 
@@ -122,7 +97,7 @@ export default function ClusterHeaderSelector({
             />
             <span className="font-semibold">{cluster.name}</span>
             <span className="text-slate-400">·</span>
-            <span className="text-slate-500">{cluster.platform}</span>
+            <span className="text-slate-500 font-mono">{cluster.host}</span>
           </button>
         );
       })}
