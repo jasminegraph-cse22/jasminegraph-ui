@@ -140,7 +140,10 @@ async function discoverDockerRuntime(
         const cleanName = (c.Names?.[0] || `jg-node-${idx}`).replace(/^\//, "");
         const networks = c.NetworkSettings?.Networks || {};
         const networkName = Object.keys(networks)[0] || "jasminenet";
-        const ipAddress = networks[networkName]?.IPAddress || "0.0.0.0";
+        const rawIp = Object.values(networks)
+          .map((n: any) => (typeof n?.IPAddress === "string" ? n.IPAddress.trim() : ""))
+          .find((ip) => ip.length > 0 && ip !== "0.0.0.0");
+        const ipAddress = rawIp || "—";
         const isRunning = c.State === "running";
         const stats = isRunning
           ? await fetchDockerContainerStats(c.Id)
@@ -155,7 +158,7 @@ async function discoverDockerRuntime(
         const isMaster =
           cleanName.includes("master") ||
           cleanName.includes("jasminegraph-jasminegraph") ||
-          ipAddress === clusterHost;
+          (ipAddress !== "—" && ipAddress === clusterHost);
 
         const uptimeMs = c.Created ? nowMs - c.Created * 1000 : 0;
 
@@ -263,12 +266,14 @@ async function discoverKubernetesRuntime(): Promise<IRuntimeDiscoveryResult | nu
       const status: NodeHealthStatus =
         phase !== "Running" ? "Down" : !ready || restarts > 2 ? "Degraded" : "Healthy";
 
+      const rawPodIp = typeof p.status?.podIP === "string" ? p.status.podIP.trim() : "";
+
       return {
         nodeId: podName,
         role: isMaster ? "Master" : "Worker",
         podName,
         namespace,
-        ipAddress: p.status?.podIP || "0.0.0.0",
+        ipAddress: rawPodIp && rawPodIp !== "0.0.0.0" ? rawPodIp : "—",
         status,
         cpuPercent: 0,
         memoryPercent: 0,

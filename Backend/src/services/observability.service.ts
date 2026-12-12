@@ -94,11 +94,15 @@ function mergePrometheusUsage(
 ): INodeMetric[] {
   if (!usageMap) return nodes;
   return nodes.map((node) => {
+    const validIp =
+      node.ipAddress && node.ipAddress !== "—" && node.ipAddress !== "0.0.0.0"
+        ? node.ipAddress
+        : "";
     const live =
       usageMap[node.podName || ""] ||
       usageMap[node.containerName || ""] ||
       usageMap[node.nodeId] ||
-      usageMap[node.ipAddress];
+      (validIp ? usageMap[validIp] : undefined);
     if (!live) return node;
     return {
       ...node,
