@@ -116,6 +116,18 @@ describe('useAccessToken Hook', () => {
     expect(result.current.isTokenExpired('a.payload.c')).toBe(true);
   });
 
+  it('decodes unpadded Base64URL JWT payloads containing - and _ characters', () => {
+    atobSpy.mockRestore();
+    const { result } = renderHook(() => useAccessToken());
+    const payloadObj = { sub: 'u_1-2', exp: Math.floor(Date.now() / 1000) + 900 };
+    const b64Url = btoa(JSON.stringify(payloadObj))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+
+    expect(result.current.isTokenExpired(`hdr.${b64Url}.sig`)).toBe(false);
+  });
+
   it('refreshAccessToken calls backend and stores returned tokens', async () => {
     const { result } = renderHook(() => useAccessToken());
     localStorageMock.setItem(REFRESH_TOKEN, 'refresh-old');
@@ -127,7 +139,7 @@ describe('useAccessToken Hook', () => {
 
     expect(mockAxios.post).toHaveBeenCalledWith(
       '/backend/auth/refresh-token',
-      { token: 'refresh-old' },
+      { refreshToken: 'refresh-old' },
       { _isRefreshRequest: true }
     );
     expect(token).toBe('access-new');

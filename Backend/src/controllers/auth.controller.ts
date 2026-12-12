@@ -88,8 +88,8 @@ const login = async (req: Request, res: Response) => {
 };
 
 const refreshToken = async (req: Request, res: Response) => {
-  const { refreshToken } = req.body;
-  if (!refreshToken) return res.status(HTTP[401]).json({ message: 'Refresh token is required' });
+  const tokenToRefresh = req.body?.refreshToken || req.body?.token;
+  if (!tokenToRefresh) return res.status(HTTP[401]).json({ message: 'Refresh token is required' });
 
   try {
     const response = await axios.post(
@@ -97,7 +97,7 @@ const refreshToken = async (req: Request, res: Response) => {
       new URLSearchParams({
         client_id: 'jasminegraph-api',
         grant_type: 'refresh_token',
-        refresh_token: refreshToken,
+        refresh_token: tokenToRefresh,
       }).toString(),
       { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
     );

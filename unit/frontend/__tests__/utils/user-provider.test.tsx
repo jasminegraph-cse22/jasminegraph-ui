@@ -41,12 +41,17 @@ jest.mock('@ant-design/icons', () => ({
   LoadingOutlined: () => <span data-testid="loading-icon" />,
 }), { virtual: true });
 
+const mockClearTokens = jest.fn();
+
 jest.mock('@/hooks/useAccessToken', () => ({
   __esModule: true,
+  ACCESS_TOKEN: 'auth.srv.token',
+  REFRESH_TOKEN: 'auth.srv.refresh.token',
   default: () => ({
     getSrvAccessToken: mockGetSrvAccessToken,
     isTokenExpired: mockIsTokenExpired,
     refreshAccessToken: mockRefreshAccessToken,
+    clearTokens: mockClearTokens,
   }),
 }), { virtual: true });
 

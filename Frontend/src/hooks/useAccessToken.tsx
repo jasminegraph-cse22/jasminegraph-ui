@@ -52,11 +52,13 @@ const useAccessToken = () => {
       return true;
     try {
       const parts = token.split(".");
-      // Validate base64 format before decoding
-      if (!/^[A-Za-z0-9_-]*$/.test(parts[1])) {
-        throw new Error("Invalid base64 in payload");
+      // Validate Base64URL format before converting to padded standard Base64
+      if (!parts[1] || !/^[A-Za-z0-9_-]+$/.test(parts[1])) {
+        throw new Error("Invalid base64url in payload");
       }
-      const payload = JSON.parse(atob(parts[1]));
+      const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+      const payload = JSON.parse(atob(padded));
       const currentTime = Date.now() / 1000;
       const isExpired = payload.exp < currentTime;
       console.log(`[TOKEN] Token expired: ${isExpired}`);
@@ -75,7 +77,7 @@ const useAccessToken = () => {
         throw new Error("No refresh token available for refresh");
       }
       const response = await axios.post("/backend/auth/refresh-token", {
-        token: refreshToken,
+        refreshToken,
       }, { _isRefreshRequest: true } as any);
       const { accessToken, refreshToken: newRefreshToken } = response.data;
       setSrvAccessToken(accessToken);
