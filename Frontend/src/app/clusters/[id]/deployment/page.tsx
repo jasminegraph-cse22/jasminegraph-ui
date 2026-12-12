@@ -95,14 +95,6 @@ export default function DeploymentPage({ params }: { params: { id: string } }) {
       render: (status: string) => <StatusBadge status={status} size="small" />,
     },
     {
-      title: "Restarts",
-      dataIndex: "restarts",
-      key: "restarts",
-      render: (restarts: number = 0) => (
-        <span className="font-mono text-xs text-slate-700">{restarts}</span>
-      ),
-    },
-    {
       title: "CPU",
       dataIndex: "cpuPercent",
       key: "cpu",
@@ -157,14 +149,6 @@ export default function DeploymentPage({ params }: { params: { id: string } }) {
       dataIndex: "status",
       key: "status",
       render: (status: string) => <StatusBadge status={status} size="small" />,
-    },
-    {
-      title: "Restarts",
-      dataIndex: "restarts",
-      key: "restarts",
-      render: (restarts: number = 0) => (
-        <span className="font-mono text-xs text-slate-700">{restarts}</span>
-      ),
     },
     {
       title: "CPU",

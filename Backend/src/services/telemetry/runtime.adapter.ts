@@ -95,6 +95,22 @@ async function fetchDockerContainerStats(
 }
 
 /**
+ * Fetches container RestartCount via Docker Engine container inspect API.
+ */
+async function fetchDockerContainerRestartCount(containerId: string): Promise<number> {
+  try {
+    const res = await axios.get(`http://localhost/containers/${containerId}/json`, {
+      socketPath: DOCKER_SOCKET_PATH,
+      timeout: RUNTIME_TIMEOUT_MS,
+    });
+    const count = Number(res.data?.RestartCount ?? 0);
+    return Number.isFinite(count) && count >= 0 ? count : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
  * Discovers live JasmineGraph engine containers via the local Docker Engine Unix socket.
  */
 async function discoverDockerRuntime(
@@ -145,9 +161,12 @@ async function discoverDockerRuntime(
           .find((ip) => ip.length > 0 && ip !== "0.0.0.0");
         const ipAddress = rawIp || "—";
         const isRunning = c.State === "running";
-        const stats = isRunning
-          ? await fetchDockerContainerStats(c.Id)
-          : { cpuPercent: 0, memoryPercent: 0 };
+        const [stats, restarts] = await Promise.all([
+          isRunning
+            ? fetchDockerContainerStats(c.Id)
+            : Promise.resolve({ cpuPercent: 0, memoryPercent: 0 }),
+          fetchDockerContainerRestartCount(c.Id),
+        ]);
 
         const status: NodeHealthStatus = !isRunning
           ? "Down"
@@ -172,7 +191,7 @@ async function discoverDockerRuntime(
           cpuPercent: stats.cpuPercent,
           memoryPercent: stats.memoryPercent,
           uptime: isRunning ? formatDuration(uptimeMs) : "exited",
-          restarts: 0,
+          restarts,
           age: formatDuration(uptimeMs),
         };
       })

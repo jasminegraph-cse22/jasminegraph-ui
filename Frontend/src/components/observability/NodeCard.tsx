@@ -55,15 +55,20 @@ export default function NodeCard({ node }: NodeCardProps) {
             <span className="text-slate-700 font-mono">{node.containerName}</span>
           </p>
         )}
-        <p className="flex items-center gap-2">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span>
             <span className="text-slate-400">IP: </span>
-            <span className="font-mono text-slate-700">{node.ipAddress}</span>
+            <span className="font-mono text-slate-700">{node.ipAddress || "—"}</span>
           </span>
           <span className="text-slate-300">•</span>
           <span>
             <span className="text-slate-400">Uptime: </span>
             <span className="text-slate-700">{node.uptime}</span>
+          </span>
+          <span className="text-slate-300">•</span>
+          <span>
+            <span className="text-slate-400">Restarts: </span>
+            <span className="font-mono text-slate-700">{node.restarts ?? 0}</span>
           </span>
         </p>
       </div>
