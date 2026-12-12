@@ -41,9 +41,10 @@ test.describe('Cluster Observability E2E Verification', () => {
     expect(overviewResponse.status()).toBe(200);
 
     await expect(page.getByText('Cluster ID')).toBeVisible();
+    await expect(page.getByText('Master Host')).toBeVisible();
     await expect(page.getByText('JasmineGraph Version')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Master Nodes' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Worker Nodes' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Masters' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Workers' })).toBeVisible();
     await expect(page.locator('.ant-table').first()).toBeVisible();
 
     // Verify no infinite request loop on overview page

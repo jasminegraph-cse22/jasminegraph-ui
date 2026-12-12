@@ -29,12 +29,18 @@ import ObservabilityProgressBar from "@/components/observability/ObservabilityPr
 export default function ClusterDetails({ params }: { params: { id: string } }) {
   const dispatch = useDispatch();
   const [loading, setLoading] = useState<boolean>(true);
+  const [masterPage, setMasterPage] = useState<number>(1);
+  const [masterPageSize, setMasterPageSize] = useState<number>(10);
+  const [workerPage, setWorkerPage] = useState<number>(1);
+  const [workerPageSize, setWorkerPageSize] = useState<number>(10);
   const { selectedCluster } = useAppSelector((state) => state.clusterData);
   const [observabilityData, setObservabilityData] = useState<IClusterObservabilityData | null>(null);
   const { getSrvAccessToken } = useAccessToken();
 
   useEffect(() => {
     let isMounted = true;
+    setMasterPage(1);
+    setWorkerPage(1);
     async function loadData() {
       setLoading(true);
       try {
@@ -177,7 +183,7 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
             </div>
           </div>
           <div>
-            <div className="text-slate-400 font-medium mb-1">Host</div>
+            <div className="text-slate-400 font-medium mb-1">Master Host</div>
             <div className="font-mono text-slate-800 text-xs truncate" title={observabilityData?.host}>
               {observabilityData?.host || "—"}
             </div>
@@ -210,33 +216,53 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
         </div>
       </div>
 
-      {/* Master Nodes Section */}
+      {/* Masters Section */}
       <div className="space-y-3">
         <h2 className="text-base font-semibold text-slate-800 tracking-tight">
-          Master Nodes
+          Masters
         </h2>
         <div className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
           <Table
             columns={nodeColumns}
             dataSource={observabilityData?.masterNodes || []}
             rowKey="nodeId"
-            pagination={false}
+            pagination={{
+              current: masterPage,
+              pageSize: masterPageSize,
+              showSizeChanger: true,
+              pageSizeOptions: ["5", "10", "20", "50"],
+              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} masters`,
+              onChange: (page, pageSize) => {
+                setMasterPage(page);
+                setMasterPageSize(pageSize);
+              },
+            }}
             size="middle"
           />
         </div>
       </div>
 
-      {/* Worker Nodes Section */}
+      {/* Workers Section */}
       <div className="space-y-3 pt-2">
         <h2 className="text-base font-semibold text-slate-800 tracking-tight">
-          Worker Nodes
+          Workers
         </h2>
         <div className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
           <Table
             columns={nodeColumns}
             dataSource={observabilityData?.workerNodes || []}
             rowKey="nodeId"
-            pagination={false}
+            pagination={{
+              current: workerPage,
+              pageSize: workerPageSize,
+              showSizeChanger: true,
+              pageSizeOptions: ["5", "10", "20", "50"],
+              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} workers`,
+              onChange: (page, pageSize) => {
+                setWorkerPage(page);
+                setWorkerPageSize(pageSize);
+              },
+            }}
             size="middle"
           />
         </div>
