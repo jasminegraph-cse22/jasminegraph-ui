@@ -84,6 +84,7 @@ export interface IClusterObservabilityData {
   platform: ClusterPlatformType;
   workerCount: number;
   partitionCount: number;
+  graphCount: number;
   masterNodes: INodeMetric[];
   workerNodes: INodeMetric[];
   networkLinks: INetworkLinkMetric[];

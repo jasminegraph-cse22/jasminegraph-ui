@@ -208,9 +208,9 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
             </div>
           </div>
           <div>
-            <div className="text-slate-400 font-medium mb-1">Number of Partitions</div>
+            <div className="text-slate-400 font-medium mb-1">Number of Graphs</div>
             <div className="font-semibold text-slate-800 text-sm">
-              {observabilityData?.partitionCount ?? 0}
+              {observabilityData?.graphCount ?? 0}
             </div>
           </div>
         </div>

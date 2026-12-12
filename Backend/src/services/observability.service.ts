@@ -31,6 +31,10 @@ import {
   IPrometheusNodeUsage,
 } from "./telemetry/prometheus.adapter";
 import { fetchLokiLogs } from "./telemetry/loki.adapter";
+import {
+  fetchClusterGraphCount,
+  fetchClusterServerVersion,
+} from "./jasminegraph-telnet.service";
 
 const EMPTY_AGGREGATE_METRICS: IAggregateResourceMetrics = {
   cpuCurrent: 0,
@@ -127,12 +131,16 @@ export async function getClusterOverviewService(
   const cluster = await getClusterByIdRepo(clusterId);
   if (!cluster) return null;
 
-  const [runtime, promUsage, promLinks, promAggregate] = await Promise.all([
-    discoverClusterRuntime(cluster.host),
-    fetchNodeUsageFromPrometheus(),
-    fetchNetworkLinksFromPrometheus(),
-    fetchAggregateMetricsFromPrometheus(),
-  ]);
+  const connection = { host: cluster.host, port: cluster.port };
+  const [runtime, promUsage, promLinks, promAggregate, graphCount, liveServerVersion] =
+    await Promise.all([
+      discoverClusterRuntime(cluster.host),
+      fetchNodeUsageFromPrometheus(),
+      fetchNetworkLinksFromPrometheus(),
+      fetchAggregateMetricsFromPrometheus(),
+      fetchClusterGraphCount(connection),
+      fetchClusterServerVersion(connection),
+    ]);
 
   const platform = runtime?.platform ?? detectPlatform(cluster);
   const masterNodes = mergePrometheusUsage(runtime?.masterNodes ?? [], promUsage);
@@ -142,15 +150,24 @@ export async function getClusterOverviewService(
     runtime?.deploymentSummary ?? buildEmptyDeploymentSummary(platform);
   const aggregateMetrics = promAggregate ?? EMPTY_AGGREGATE_METRICS;
 
+  const imageTagVersion =
+    deploymentSummary.imageTag && deploymentSummary.imageTag !== "—"
+      ? deploymentSummary.imageTag.includes(":")
+        ? deploymentSummary.imageTag.split(":")[1]
+        : deploymentSummary.imageTag
+      : null;
+  const resolvedVersion = liveServerVersion || imageTagVersion || "—";
+
   return {
     clusterId: cluster.id,
     clusterName: cluster.name,
     description: cluster.description || "Distributed graph analytics cluster.",
     host: cluster.host,
-    version: "—",
+    version: resolvedVersion,
     platform,
     workerCount: workerNodes.length,
     partitionCount: 0,
+    graphCount,
     masterNodes,
     workerNodes,
     networkLinks,
