@@ -118,6 +118,13 @@ test.describe('Cluster Observability E2E Verification', () => {
 
     await expect(page.getByRole('button', { name: /Export/i })).toBeVisible();
 
+    // 6. Sidebar About Section (/about) & Version Details
+    await page.getByRole('menuitem', { name: /About/i }).click();
+    await expect(page).toHaveURL(/\/about$/);
+    await expect(page.getByRole('heading', { name: 'About JasmineGraph' })).toBeVisible();
+    await expect(page.getByText('JasmineGraph Server Version')).toBeVisible();
+    await expect(page.getByText('JasmineGraph UI Version')).toBeVisible();
+
     // Assert zero uncaught page errors and all observability API responses were HTTP 200
     expect(pageErrors).toEqual([]);
     for (const r of observabilityResponses) {

@@ -21,6 +21,7 @@ import {
   getClusterLogsService,
 } from "../services/observability.service";
 import { IClusterLogsFilter } from "../models/observability.model";
+import { resolveVersionInfoService } from "../services/version.service";
 
 /**
  * Helper to parse and validate cluster ID from request params.
@@ -152,6 +153,30 @@ export const getClusterLogs = async (req: Request, res: Response): Promise<Respo
     console.error(`[getClusterLogs] Error for cluster ${clusterId}:`, err);
     return res.status(HTTP[500]).json({
       message: "Internal Server Error: Unable to fetch cluster logs.",
+      error: err instanceof Error ? err.message : "Unknown error",
+    });
+  }
+};
+
+/**
+ * Controller: GET /clusters/version
+ * Returns dynamic JasmineGraph Server and UI version metadata.
+ */
+export const getSystemVersion = async (req: Request, res: Response): Promise<Response> => {
+  const rawClusterId = req.query.clusterId || req.header("Cluster-ID");
+  const parsedClusterId = rawClusterId ? Number(rawClusterId) : undefined;
+  const validClusterId =
+    parsedClusterId && !Number.isNaN(parsedClusterId) && parsedClusterId > 0
+      ? parsedClusterId
+      : undefined;
+
+  try {
+    const data = await resolveVersionInfoService(validClusterId);
+    return res.status(HTTP[200]).json({ data });
+  } catch (err) {
+    console.error("[getSystemVersion] Error:", err);
+    return res.status(HTTP[500]).json({
+      message: "Internal Server Error: Unable to resolve version metadata.",
       error: err instanceof Error ? err.message : "Unknown error",
     });
   }

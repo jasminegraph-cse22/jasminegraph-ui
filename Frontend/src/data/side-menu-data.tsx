@@ -147,7 +147,6 @@ export const getSideMenuData = (router: AppRouterInstance, role: string) => {
         onClick: () => {
           onMenuClick(Routes.SIDE_MENU_ROUTES.about);
         },
-        disabled: true,
       },
     ];
   }
@@ -261,7 +260,6 @@ export const getSideMenuData = (router: AppRouterInstance, role: string) => {
       onClick: () => {
         onMenuClick(Routes.SIDE_MENU_ROUTES.about);
       },
-      disabled: true,
     },
   ];
 };

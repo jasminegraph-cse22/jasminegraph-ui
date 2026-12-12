@@ -140,3 +140,31 @@ export async function getClusterLogs(
   }
   return [];
 }
+
+export interface ISystemVersionPayload {
+  serverVersion: string;
+  serverReleaseVersion: string | null;
+  clusterServerVersion: string | null;
+  uiVersion: string;
+  releaseRepo: string;
+}
+
+export async function getSystemVersionInfo(
+  clusterId?: string | number | null,
+  token?: string | null
+): Promise<ISystemVersionPayload | null> {
+  try {
+    const config: Record<string, unknown> = { params: {} };
+    if (clusterId) {
+      (config.params as Record<string, unknown>).clusterId = clusterId;
+    }
+    if (token) {
+      config.headers = { Authorization: `Bearer ${token}` };
+    }
+    const res = await authApi.get("/backend/clusters/version", config);
+    return res?.data?.data ?? null;
+  } catch (err) {
+    console.error("[Observability] Failed to fetch version metadata:", err);
+    return null;
+  }
+}

@@ -6,9 +6,13 @@ WORKDIR /app
 # Copy only the app source code (excluding node_modules or package.json again)
 COPY . .
 
-# Pass build-time env variable
+# Pass build-time env variables
 ARG NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_UI_VERSION=0.1.0
+ARG NEXT_PUBLIC_JASMINEGRAPH_VERSION=
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_UI_VERSION=$NEXT_PUBLIC_UI_VERSION
+ENV NEXT_PUBLIC_JASMINEGRAPH_VERSION=$NEXT_PUBLIC_JASMINEGRAPH_VERSION
 
 # Build the app
 RUN npm run build
