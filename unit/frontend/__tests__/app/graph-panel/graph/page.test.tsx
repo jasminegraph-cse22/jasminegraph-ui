@@ -35,7 +35,7 @@ jest.mock('@ant-design/icons', () => ({
 jest.mock(
   "antd",
   () => ({
-    Table: ({ columns, loading }: any) => (
+    Table: ({ columns, dataSource, loading }: any) => (
       <div>
         {loading && <div>Loading...</div>}
         <table>
@@ -46,6 +46,19 @@ jest.mock(
               ))}
             </tr>
           </thead>
+          <tbody>
+            {dataSource?.map((row: any, rIdx: number) => (
+              <tr key={row.idgraph ?? rIdx}>
+                {columns?.map((col: any) => (
+                  <td key={col.key}>
+                    {col.render
+                      ? col.render(col.dataIndex ? row[col.dataIndex] : undefined, row)
+                      : row[col.dataIndex]}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
         </table>
       </div>
     ),
@@ -66,17 +79,48 @@ describe("Graph Details Page", () => {
     jest.clearAllMocks();
     mockedGetGraphList.mockResolvedValue({
       data: [
-        { id: 1, idgraph: "g1", name: "Graph 1", type: "directed", vertexCount: 100, edgeCount: 200, status: "op" },
+        {
+          idgraph: 1,
+          name: "Graph 1",
+          is_directed: 1,
+          vertexcount: 150,
+          edgecount: 320,
+          status: "OPERATIONAL",
+          upload_path: "/data/g1",
+          centralpartitioncount: 2,
+          partitions: [],
+        },
+        {
+          idgraph: 2,
+          name: "Graph 2",
+          is_directed: false,
+          vertexcount: 42,
+          edgecount: 88,
+          status: "nop",
+          upload_path: "/data/g2",
+          centralpartitioncount: 2,
+          partitions: [],
+        },
       ],
     } as any);
   });
 
-  it("fetches graph list on mount", async () => {
+  it("fetches graph list and renders lowercase metadata and normalized status badges", async () => {
     render(<GraphDetails />);
 
     await waitFor(() => {
       expect(mockedGetGraphList).toHaveBeenCalled();
     });
+
+    expect(await screen.findByText("Graph 1")).toBeInTheDocument();
+    expect(screen.getByText("Directed")).toBeInTheDocument();
+    expect(screen.getByText("150")).toBeInTheDocument();
+    expect(screen.getByText("320")).toBeInTheDocument();
+    expect(screen.getByText("Active")).toBeInTheDocument();
+
+    expect(screen.getByText("Graph 2")).toBeInTheDocument();
+    expect(screen.getByText("Undirected")).toBeInTheDocument();
+    expect(screen.getByText("Inactive")).toBeInTheDocument();
   });
 
   it("displays table with graph columns", () => {
