@@ -98,7 +98,8 @@ function mergePrometheusUsage(
       usageMap[node.podName || ""] ||
       usageMap[node.containerName || ""] ||
       usageMap[node.nodeId] ||
-      usageMap[node.ipAddress];
+      usageMap[node.ipAddress] ||
+      (node.role === "Master" ? usageMap["Master"] : undefined);
     if (!live) return node;
     return {
       ...node,

@@ -125,22 +125,21 @@ async function fetchPushgatewayNodeUsage(): Promise<Record<string, IPrometheusNo
 
     const usageMap: Record<string, IPrometheusNodeUsage> = {};
     for (const group of groups) {
-      const labels = group.labels || {};
-      const nodeKey = labels.instance || labels.node || labels.job;
-      if (!nodeKey) continue;
+      // JasmineGraph pushes with job = "Master" or "<worker host>:<port>"
+      const job: string | undefined = group.labels?.job;
+      if (!job) continue;
 
-      const cpuMetric =
-        group.jasminegraph_cpu_usage_percent?.metrics?.[0]?.value ??
-        group.cpu_usage_percent?.metrics?.[0]?.value;
-      const memMetric =
-        group.jasminegraph_memory_usage_percent?.metrics?.[0]?.value ??
-        group.memory_usage_percent?.metrics?.[0]?.value;
+      const cpuMetric = group.cpu_load_percentage?.metrics?.[0]?.value;
+      const memMetric = group.memory_usage_percentage?.metrics?.[0]?.value;
 
       if (cpuMetric !== undefined || memMetric !== undefined) {
-        usageMap[nodeKey] = {
+        const usage = {
           cpuPercent: clampPercent(parseFloat(cpuMetric ?? "0")),
           memoryPercent: clampPercent(parseFloat(memMetric ?? "0")),
         };
+        usageMap[job] = usage;
+        // Also index workers by bare host so they match a node's IP address
+        usageMap[job.split(":")[0]] = usage;
       }
     }
 
@@ -158,32 +157,26 @@ export async function fetchNodeUsageFromPrometheus(): Promise<
   Record<string, IPrometheusNodeUsage> | null
 > {
   if (PROMETHEUS_URL) {
+    // JasmineGraph nodes push these to the Pushgateway, which Prometheus scrapes (job = node)
     const [cpuData, memData] = await Promise.all([
-      promInstantQuery(
-        'avg by (pod, container, instance) (rate(container_cpu_usage_seconds_total{container=~".*jasminegraph.*"}[5m])) * 100'
-      ),
-      promInstantQuery(
-        'avg by (pod, container, instance) (container_memory_working_set_bytes{container=~".*jasminegraph.*"} / container_spec_memory_limit_bytes{container=~".*jasminegraph.*"}) * 100'
-      ),
+      promInstantQuery("cpu_load_percentage"),
+      promInstantQuery("memory_usage_percentage"),
     ]);
 
     if (cpuData || memData) {
       const usageMap: Record<string, IPrometheusNodeUsage> = {};
+      const setUsage = (job: string, patch: Partial<IPrometheusNodeUsage>) => {
+        const usage = { cpuPercent: 0, memoryPercent: 0, ...usageMap[job], ...patch };
+        usageMap[job] = usage;
+        usageMap[job.split(":")[0]] = usage;
+      };
       for (const item of cpuData?.result || []) {
-        const key = item.metric.pod || item.metric.container || item.metric.instance;
-        if (!key || !item.value) continue;
-        usageMap[key] = {
-          cpuPercent: clampPercent(parseFloat(item.value[1])),
-          memoryPercent: usageMap[key]?.memoryPercent ?? 0,
-        };
+        if (!item.metric.job || !item.value) continue;
+        setUsage(item.metric.job, { cpuPercent: clampPercent(parseFloat(item.value[1])) });
       }
       for (const item of memData?.result || []) {
-        const key = item.metric.pod || item.metric.container || item.metric.instance;
-        if (!key || !item.value) continue;
-        usageMap[key] = {
-          cpuPercent: usageMap[key]?.cpuPercent ?? 0,
-          memoryPercent: clampPercent(parseFloat(item.value[1])),
-        };
+        if (!item.metric.job || !item.value) continue;
+        setUsage(item.metric.job, { memoryPercent: clampPercent(parseFloat(item.value[1])) });
       }
       if (Object.keys(usageMap).length > 0) return usageMap;
     }
@@ -200,12 +193,8 @@ export async function fetchAggregateMetricsFromPrometheus(): Promise<IAggregateR
   if (!PROMETHEUS_URL) return null;
 
   const [cpuHistory, memoryHistory] = await Promise.all([
-    promRangeQuery(
-      'avg(rate(container_cpu_usage_seconds_total{container=~".*jasminegraph.*"}[5m])) * 100'
-    ),
-    promRangeQuery(
-      'avg(container_memory_working_set_bytes{container=~".*jasminegraph.*"} / container_spec_memory_limit_bytes{container=~".*jasminegraph.*"}) * 100'
-    ),
+    promRangeQuery("avg(cpu_load_percentage)"),
+    promRangeQuery("avg(memory_usage_percentage)"),
   ]);
 
   if (!cpuHistory?.length && !memoryHistory?.length) return null;

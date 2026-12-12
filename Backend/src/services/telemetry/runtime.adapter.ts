@@ -122,18 +122,8 @@ async function discoverDockerRuntime(
 
     if (jgContainers.length === 0) return null;
 
-    // Only bind these live Docker containers if clusterHost matches one of their IPs
-    // or is a Docker-local cluster (prevents overwriting unrelated simulated clusters)
-    const allIps = jgContainers.flatMap((c) =>
-      Object.values(c.NetworkSettings?.Networks || {}).map((n: any) => n?.IPAddress)
-    );
-    const hostMatchesContainer =
-      allIps.includes(clusterHost) ||
-      clusterHost.toLowerCase().includes("docker") ||
-      clusterHost.startsWith("172.28.");
-
-    if (!hostMatchesContainer) return null;
-
+    // The registered host may be the server's public address or a published port,
+    // so don't require it to match a container IP.
     const nowMs = Date.now();
     const nodes: INodeMetric[] = await Promise.all(
       jgContainers.map(async (c, idx) => {
