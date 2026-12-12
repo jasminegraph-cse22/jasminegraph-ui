@@ -20,7 +20,10 @@ import { useAppSelector } from "@/redux/hook";
 import { useDispatch } from "react-redux";
 import { set_Selected_Cluster } from "@/redux/features/clusterData";
 import { getCluster, getClusterProperties } from "@/services/cluster-service";
-import { getClusterObservabilityMetrics } from "@/services/observability-service";
+import {
+  getClusterObservabilityMetrics,
+  getNodeMetrics,
+} from "@/services/observability-service";
 import useAccessToken from "@/hooks/useAccessToken";
 import { IClusterObservabilityData, INodeMetric } from "@/types/observability-types";
 import StatusBadge from "@/components/observability/StatusBadge";
@@ -63,8 +66,42 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
       }
     }
     loadData();
+
+    let pollInFlight = false;
+    const pollInterval = setInterval(async () => {
+      if (!isMounted || pollInFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      pollInFlight = true;
+      try {
+        const token = getSrvAccessToken();
+        const latestNodes = await getNodeMetrics(params.id, token);
+        if (
+          isMounted &&
+          (latestNodes.masterNodes.length > 0 || latestNodes.workerNodes.length > 0)
+        ) {
+          setObservabilityData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  workerCount: latestNodes.workerNodes.length,
+                  masterNodes: latestNodes.masterNodes,
+                  workerNodes: latestNodes.workerNodes,
+                }
+              : prev
+          );
+        }
+      } catch {
+        // Keep last rendered snapshot on transient polling errors
+      } finally {
+        pollInFlight = false;
+      }
+    }, 5000);
+
     return () => {
       isMounted = false;
+      clearInterval(pollInterval);
     };
   }, [params.id]);
 

@@ -17,7 +17,10 @@ import React, { useEffect, useState } from "react";
 import { Table, Spin } from "antd";
 import type { TableProps } from "antd";
 import { AppstoreOutlined, PartitionOutlined } from "@ant-design/icons";
-import { getClusterObservabilityMetrics } from "@/services/observability-service";
+import {
+  getClusterObservabilityMetrics,
+  getNodeMetrics,
+} from "@/services/observability-service";
 import {
   IClusterObservabilityData,
   INetworkLinkMetric,
@@ -51,8 +54,42 @@ export default function InstancePage({ params }: { params: { id: string } }) {
       }
     }
     fetchData();
+
+    let pollInFlight = false;
+    const pollInterval = setInterval(async () => {
+      if (!isMounted || pollInFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      pollInFlight = true;
+      try {
+        const token = getSrvAccessToken();
+        const latestNodes = await getNodeMetrics(params.id, token);
+        if (
+          isMounted &&
+          (latestNodes.masterNodes.length > 0 || latestNodes.workerNodes.length > 0)
+        ) {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  workerCount: latestNodes.workerNodes.length,
+                  masterNodes: latestNodes.masterNodes,
+                  workerNodes: latestNodes.workerNodes,
+                }
+              : prev
+          );
+        }
+      } catch {
+        // Keep previous snapshot on transient errors
+      } finally {
+        pollInFlight = false;
+      }
+    }, 5000);
+
     return () => {
       isMounted = false;
+      clearInterval(pollInterval);
     };
   }, [params.id]);
 

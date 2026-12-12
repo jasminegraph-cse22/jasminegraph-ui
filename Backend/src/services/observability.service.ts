@@ -23,7 +23,10 @@ import {
   IClusterLogsFilter,
   ClusterPlatformType,
 } from "../models/observability.model";
-import { discoverClusterRuntime } from "./telemetry/runtime.adapter";
+import {
+  discoverClusterRuntime,
+  IRuntimeDiscoveryResult,
+} from "./telemetry/runtime.adapter";
 import {
   fetchNodeUsageFromPrometheus,
   fetchAggregateMetricsFromPrometheus,
@@ -42,6 +45,71 @@ const EMPTY_AGGREGATE_METRICS: IAggregateResourceMetrics = {
   memoryCurrent: 0,
   memoryHistory: [],
 };
+
+const NODE_TELEMETRY_CACHE_TTL_MS = 3000;
+
+interface INodeTelemetrySnapshot {
+  runtime: IRuntimeDiscoveryResult | null;
+  promUsage: Record<string, IPrometheusNodeUsage> | null;
+}
+
+interface INodeTelemetryCacheEntry {
+  expiresAt: number;
+  snapshot?: INodeTelemetrySnapshot;
+  inFlight?: Promise<INodeTelemetrySnapshot>;
+}
+
+const nodeTelemetryCache = new Map<string, INodeTelemetryCacheEntry>();
+
+/**
+ * Deduplicates concurrent polls and caches per-node CPU/memory telemetry for 3 seconds
+ * so 5-second frontend polling does not trigger overlapping Docker `/stats` calls.
+ */
+async function getCachedNodeTelemetry(clusterHost: string): Promise<INodeTelemetrySnapshot> {
+  const key = clusterHost.trim().toLowerCase();
+  const now = Date.now();
+  const existing = nodeTelemetryCache.get(key);
+
+  if (existing?.snapshot && now < existing.expiresAt) {
+    return existing.snapshot;
+  }
+  if (existing?.inFlight) {
+    return existing.inFlight;
+  }
+
+  const inFlight = Promise.all([
+    discoverClusterRuntime(clusterHost),
+    fetchNodeUsageFromPrometheus(),
+  ])
+    .then(([runtime, promUsage]) => {
+      const snapshot: INodeTelemetrySnapshot = { runtime, promUsage };
+      if (nodeTelemetryCache.size > 50) {
+        const pruneNow = Date.now();
+        nodeTelemetryCache.forEach((v, k) => {
+          if (!v.inFlight && v.expiresAt <= pruneNow) {
+            nodeTelemetryCache.delete(k);
+          }
+        });
+      }
+      nodeTelemetryCache.set(key, {
+        snapshot,
+        expiresAt: Date.now() + NODE_TELEMETRY_CACHE_TTL_MS,
+      });
+      return snapshot;
+    })
+    .catch((err) => {
+      nodeTelemetryCache.delete(key);
+      throw err;
+    });
+
+  nodeTelemetryCache.set(key, {
+    expiresAt: existing?.expiresAt ?? 0,
+    snapshot: existing?.snapshot,
+    inFlight,
+  });
+
+  return inFlight;
+}
 
 /**
  * Infers default platform type from cluster metadata when runtime discovery has no active units.
@@ -132,15 +200,15 @@ export async function getClusterOverviewService(
   if (!cluster) return null;
 
   const connection = { host: cluster.host, port: cluster.port };
-  const [runtime, promUsage, promLinks, promAggregate, graphCount, liveServerVersion] =
+  const [nodeTelemetry, promLinks, promAggregate, graphCount, liveServerVersion] =
     await Promise.all([
-      discoverClusterRuntime(cluster.host),
-      fetchNodeUsageFromPrometheus(),
+      getCachedNodeTelemetry(cluster.host),
       fetchNetworkLinksFromPrometheus(),
       fetchAggregateMetricsFromPrometheus(),
       fetchClusterGraphCount(connection),
       fetchClusterServerVersion(connection),
     ]);
+  const { runtime, promUsage } = nodeTelemetry;
 
   const platform = runtime?.platform ?? detectPlatform(cluster);
   const masterNodes = mergePrometheusUsage(runtime?.masterNodes ?? [], promUsage);
@@ -185,10 +253,7 @@ export async function getNodeMetricsService(
   const cluster = await getClusterByIdRepo(clusterId);
   if (!cluster) return null;
 
-  const [runtime, promUsage] = await Promise.all([
-    discoverClusterRuntime(cluster.host),
-    fetchNodeUsageFromPrometheus(),
-  ]);
+  const { runtime, promUsage } = await getCachedNodeTelemetry(cluster.host);
 
   return {
     masterNodes: mergePrometheusUsage(runtime?.masterNodes ?? [], promUsage),
@@ -218,11 +283,11 @@ export async function getDeploymentMetricsService(
   const cluster = await getClusterByIdRepo(clusterId);
   if (!cluster) return null;
 
-  const [runtime, promUsage, promAggregate] = await Promise.all([
-    discoverClusterRuntime(cluster.host),
-    fetchNodeUsageFromPrometheus(),
+  const [nodeTelemetry, promAggregate] = await Promise.all([
+    getCachedNodeTelemetry(cluster.host),
     fetchAggregateMetricsFromPrometheus(),
   ]);
+  const { runtime, promUsage } = nodeTelemetry;
 
   const platform = runtime?.platform ?? detectPlatform(cluster);
   const masterNodes = mergePrometheusUsage(runtime?.masterNodes ?? [], promUsage);
