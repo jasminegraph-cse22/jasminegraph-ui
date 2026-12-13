@@ -64,7 +64,7 @@ jobs:
 
       - name: Docker Build
         run: |
-          docker build -t "${FRONTEND_IMAGE}" ./Frontend
+          docker build --build-arg APP_VERSION="${TAG#v}" -t "${FRONTEND_IMAGE}" ./Frontend
           docker build -t "${BACKEND_IMAGE}" ./Backend
 
       - name: Docker Login

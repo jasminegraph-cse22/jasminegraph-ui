@@ -386,7 +386,7 @@ const resolveClusterProperties = async (connection: IConnection, clusterId?: str
         const payload = {
             partitionCount: Number(parsed.partitionCount ?? 0),
             workersCount: Number(parsed.workersCount ?? 0),
-            version: String(parsed.version ?? 'unknown'),
+            version: String(parsed.version || 'unknown'),
             broker: String(parsed.broker ?? '').trim(),
             groupId: String(parsed.groupId ?? 'jasminegraph-consumer'),
             offsetReset: String(parsed.offsetReset ?? 'earliest'),

@@ -10,6 +10,10 @@ COPY . .
 ARG NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
+# UI release version shown on the About page (falls back to package.json version)
+ARG APP_VERSION
+ENV APP_VERSION=$APP_VERSION
+
 # Build the app
 RUN npm run build
 
