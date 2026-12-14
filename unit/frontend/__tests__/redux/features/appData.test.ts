@@ -13,21 +13,39 @@ limitations under the License.
 
 import appDataReducer, {
   set_side_bar_active_key,
+  set_version_info,
 } from '@/redux/features/appData';
 
 describe('appData slice', () => {
   it('returns initial state', () => {
-    expect(appDataReducer(undefined, { type: 'unknown' })).toEqual({
-      sideBarActiveKey: '1',
-    });
+    const state = appDataReducer(undefined, { type: 'unknown' });
+    expect(state.sideBarActiveKey).toBe('1');
+    expect(state.versionInfo.loaded).toBe(false);
+    expect(state.versionInfo.uiVersion).toBeDefined();
   });
 
   it('sets sideBarActiveKey', () => {
-    const result = appDataReducer(
-      { sideBarActiveKey: '1' },
-      set_side_bar_active_key('2')
-    );
+    const initial = appDataReducer(undefined, { type: 'unknown' });
+    const result = appDataReducer(initial, set_side_bar_active_key('2'));
 
     expect(result.sideBarActiveKey).toBe('2');
+  });
+
+  it('sets versionInfo and marks loaded true', () => {
+    const initial = appDataReducer(undefined, { type: 'unknown' });
+    const result = appDataReducer(
+      initial,
+      set_version_info({
+        serverVersion: 'v0.2.1',
+        serverReleaseVersion: 'v0.2.1',
+        clusterServerVersion: 'v0.2.1',
+        uiVersion: 'v0.1.0',
+        releaseRepo: 'miyurud/jasminegraph',
+      })
+    );
+
+    expect(result.versionInfo.loaded).toBe(true);
+    expect(result.versionInfo.serverVersion).toBe('v0.2.1');
+    expect(result.versionInfo.uiVersion).toBe('v0.1.0');
   });
 });
