@@ -29,6 +29,8 @@ import { IClusterObservabilityData, INodeMetric } from "@/types/observability-ty
 import StatusBadge from "@/components/observability/StatusBadge";
 import ObservabilityProgressBar from "@/components/observability/ObservabilityProgressBar";
 
+const MIN_PAGINATION_ROWS = 5;
+
 export default function ClusterDetails({ params }: { params: { id: string } }) {
   const dispatch = useDispatch();
   const [loading, setLoading] = useState<boolean>(true);
@@ -198,6 +200,9 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
     );
   }
 
+  const masterNodes = observabilityData?.masterNodes || [];
+  const workerNodes = observabilityData?.workerNodes || [];
+
   return (
     <div className="space-y-6">
       {/* Cluster Header */}
@@ -261,19 +266,23 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
         <div className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
           <Table
             columns={nodeColumns}
-            dataSource={observabilityData?.masterNodes || []}
+            dataSource={masterNodes}
             rowKey="nodeId"
-            pagination={{
-              current: masterPage,
-              pageSize: masterPageSize,
-              showSizeChanger: true,
-              pageSizeOptions: ["5", "10", "20", "50"],
-              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} masters`,
-              onChange: (page, pageSize) => {
-                setMasterPage(page);
-                setMasterPageSize(pageSize);
-              },
-            }}
+            pagination={
+              masterNodes.length >= MIN_PAGINATION_ROWS
+                ? {
+                    current: masterPage,
+                    pageSize: masterPageSize,
+                    showSizeChanger: true,
+                    pageSizeOptions: ["5", "10", "20", "50"],
+                    showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} masters`,
+                    onChange: (page, pageSize) => {
+                      setMasterPage(page);
+                      setMasterPageSize(pageSize);
+                    },
+                  }
+                : false
+            }
             size="middle"
           />
         </div>
@@ -287,19 +296,23 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
         <div className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
           <Table
             columns={nodeColumns}
-            dataSource={observabilityData?.workerNodes || []}
+            dataSource={workerNodes}
             rowKey="nodeId"
-            pagination={{
-              current: workerPage,
-              pageSize: workerPageSize,
-              showSizeChanger: true,
-              pageSizeOptions: ["5", "10", "20", "50"],
-              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} workers`,
-              onChange: (page, pageSize) => {
-                setWorkerPage(page);
-                setWorkerPageSize(pageSize);
-              },
-            }}
+            pagination={
+              workerNodes.length >= MIN_PAGINATION_ROWS
+                ? {
+                    current: workerPage,
+                    pageSize: workerPageSize,
+                    showSizeChanger: true,
+                    pageSizeOptions: ["5", "10", "20", "50"],
+                    showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} workers`,
+                    onChange: (page, pageSize) => {
+                      setWorkerPage(page);
+                      setWorkerPageSize(pageSize);
+                    },
+                  }
+                : false
+            }
             size="middle"
           />
         </div>
