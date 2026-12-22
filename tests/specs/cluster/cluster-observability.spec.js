@@ -78,13 +78,17 @@ test.describe('Cluster Observability E2E Verification', () => {
     await expect(page.getByRole('button', { name: /Force-Directed/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Hierarchical \/ Radial/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Bandwidth Matrix/i })).toBeVisible();
-    await expect(page.locator('canvas').first()).toBeVisible();
+    const canvasOrEmpty = page
+      .locator('canvas')
+      .first()
+      .or(page.getByText('No master or worker nodes discovered for this cluster yet.'));
+    await expect(canvasOrEmpty).toBeVisible();
 
     // Switch through Hierarchical/Radial and Bandwidth Matrix views
     await page.getByRole('button', { name: /Hierarchical \/ Radial/i }).click();
     await expect(page.getByRole('button', { name: 'Radial Star' })).toBeVisible();
     await page.getByRole('button', { name: 'Top-Down Tree' }).click();
-    await expect(page.locator('canvas').first()).toBeVisible();
+    await expect(canvasOrEmpty).toBeVisible();
 
     await page.getByRole('button', { name: /Bandwidth Matrix/i }).click();
     await page.getByRole('button', { name: /Force-Directed/i }).click();
@@ -149,5 +153,163 @@ test.describe('Cluster Observability E2E Verification', () => {
     for (const r of observabilityResponses) {
       expect(r.status).toBe(200);
     }
+  });
+
+  test('should render vis-network topology canvas, compound grouping, layouts, and bandwidth matrix', async ({ page }) => {
+    const { id: clusterId } = getTestCluster();
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const masterNodes = [
+      {
+        nodeId: 'master-0',
+        role: 'Master',
+        hostName: 'jg-host-alpha',
+        ipAddress: '172.28.5.10',
+        status: 'Healthy',
+        cpuPercent: 28,
+        memoryPercent: 44,
+        uptime: '2d 4h',
+        restarts: 0,
+      },
+    ];
+    const workerNodes = [
+      {
+        nodeId: 'worker-0',
+        role: 'Worker',
+        hostName: 'jg-host-alpha',
+        ipAddress: '172.28.5.11',
+        status: 'Healthy',
+        cpuPercent: 42,
+        memoryPercent: 56,
+        uptime: '2d 4h',
+        restarts: 0,
+      },
+      {
+        nodeId: 'worker-1',
+        role: 'Worker',
+        hostName: 'jg-host-beta',
+        ipAddress: '172.28.5.12',
+        status: 'Degraded',
+        cpuPercent: 87,
+        memoryPercent: 71,
+        uptime: '1d 9h',
+        restarts: 1,
+      },
+    ];
+    const networkLinks = [
+      {
+        id: 'master-0->worker-0',
+        source: 'master-0',
+        target: 'worker-0',
+        bytesPerSec: 15625000,
+        bytesPerSecFormatted: '14.9 MB/s',
+        rxBytesPerSec: 9625000,
+        txBytesPerSec: 6000000,
+        packetsPerSec: 1240,
+        packetsPerSecFormatted: '1.2k pkt/s',
+        usedBandwidthMbps: 125.0,
+        capacityBandwidthMbps: 1000,
+        utilizationPercent: 12.5,
+      },
+      {
+        id: 'master-0->worker-1',
+        source: 'master-0',
+        target: 'worker-1',
+        bytesPerSec: 90000000,
+        bytesPerSecFormatted: '85.8 MB/s',
+        rxBytesPerSec: 50000000,
+        txBytesPerSec: 40000000,
+        packetsPerSec: 6400,
+        packetsPerSecFormatted: '6.4k pkt/s',
+        usedBandwidthMbps: 720.0,
+        capacityBandwidthMbps: 1000,
+        utilizationPercent: 72.0,
+      },
+    ];
+
+    await page.route(`**/backend/clusters/${clusterId}/observability`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            clusterId,
+            clusterName: 'TestCluster',
+            description: 'Multi-host topology fixture',
+            host: '172.28.5.10',
+            version: '1.0.0',
+            platform: 'Docker',
+            workerCount: 2,
+            partitionCount: 2,
+            graphCount: 3,
+            masterNodes,
+            workerNodes,
+            networkLinks,
+            deploymentSummary: {
+              platform: 'Docker',
+              dockerNetwork: 'jasminenet',
+              imageTag: 'jasminegraph:latest',
+              imageSource: 'local',
+              unitsReadyText: '3 / 3',
+              unitsSubText: '1 restart',
+            },
+            aggregateMetrics: {
+              cpuCurrent: 52,
+              cpuHistory: [],
+              memoryCurrent: 57,
+              memoryHistory: [],
+            },
+          },
+        }),
+      });
+    });
+
+    await page.route(`**/backend/clusters/${clusterId}/observability/nodes`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { masterNodes, workerNodes } }),
+      });
+    });
+
+    await page.route(`**/backend/clusters/${clusterId}/observability/network`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { links: networkLinks } }),
+      });
+    });
+
+    await page.goto(`/clusters/${clusterId}/instance`);
+
+    // 1. Grouped Node Details sections by Host
+    await page.getByRole('button', { name: 'Host', exact: true }).click();
+    await expect(page.getByText('jg-host-alpha').first()).toBeVisible();
+    await expect(page.getByText('jg-host-beta').first()).toBeVisible();
+
+    // 2. vis-network Force-Directed Canvas + Compound Group Clustering
+    await page.getByRole('button', { name: 'Network Connectivity' }).click();
+    await expect(page.locator('canvas').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Collapse All' })).toBeVisible();
+    await page.getByRole('button', { name: 'Collapse All' }).click();
+    await page.getByRole('button', { name: 'Expand All' }).click();
+
+    // 3. Hierarchical / Radial Star and Top-Down Tree layouts
+    await page.getByRole('button', { name: /Hierarchical \/ Radial/i }).click();
+    await expect(page.locator('canvas').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Top-Down Tree' }).click();
+    await expect(page.locator('canvas').first()).toBeVisible();
+
+    // 4. Bandwidth Heatmap Matrix & clickable RX/TX cell inspector
+    await page.getByRole('button', { name: /Bandwidth Matrix/i }).click();
+    await expect(page.getByText('Total Throughput:')).toBeVisible();
+    await page.getByRole('button', { name: /720 Mbps/i }).click();
+    await expect(page.getByLabel('Close link inspector')).toBeVisible();
+
+    // 5. Connectivity table displays formatted Transfer Rate
+    await expect(page.getByText('85.8 MB/s').first()).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
   });
 });
