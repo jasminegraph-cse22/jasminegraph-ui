@@ -61,9 +61,9 @@ function getHeatCellClasses(
   }
   if (targetDown) {
     return {
-      bg: "bg-red-50 hover:bg-red-100/80",
-      border: "border-red-200",
-      text: "text-red-700",
+      bg: "bg-slate-100 hover:bg-slate-200/70",
+      border: "border-slate-300 border-dashed",
+      text: "text-slate-500",
     };
   }
   const util = link.utilizationPercent || 0;

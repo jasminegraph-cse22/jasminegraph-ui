@@ -305,7 +305,7 @@ export default function NetworkTopologyGraph({
             <span>&gt;85% saturated</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
+            <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
             <span>0 Mbps / node down</span>
           </div>
         </div>

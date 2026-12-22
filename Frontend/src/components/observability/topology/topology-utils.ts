@@ -151,29 +151,32 @@ export function createNodeSvgDataUri(
   highlighted: boolean
 ): string {
   const isMaster = node.role === "Master";
+  const isDown = node.status === "Down";
   const ringColor = highlighted
     ? "#1d4ed8"
-    : node.status === "Down"
-    ? "#e11d48"
+    : isDown
+    ? "#94a3b8"
     : node.status === "Degraded"
     ? "#d97706"
     : isMaster
     ? "#2563eb"
     : "#475569";
-  const fillBg = isMaster ? "#eff6ff" : node.status === "Down" ? "#fff1f2" : "#ffffff";
+  const fillBg = isMaster ? "#eff6ff" : isDown ? "#f1f5f9" : "#ffffff";
   const statusDot =
-    node.status === "Down" ? "#e11d48" : node.status === "Degraded" ? "#f59e0b" : "#22c55e";
+    isDown ? "#94a3b8" : node.status === "Degraded" ? "#f59e0b" : "#22c55e";
+  const titleColor = isDown ? "#64748b" : "#0f172a";
+  const idColor = isDown ? "#64748b" : "#334155";
   const displayId =
     node.nodeId.length > 18 ? `${node.nodeId.slice(0, 16)}..` : node.nodeId;
   const cpuBarW = Math.round((Math.min(100, Math.max(0, node.cpuPercent)) / 100) * 46);
   const memBarW = Math.round((Math.min(100, Math.max(0, node.memoryPercent)) / 100) * 46);
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="132" height="74" viewBox="0 0 132 74">
-    <rect x="3" y="3" width="126" height="68" rx="12" fill="${fillBg}" stroke="${ringColor}" stroke-width="${isMaster || highlighted ? 2.8 : 2}" />
+    <rect x="3" y="3" width="126" height="68" rx="12" fill="${fillBg}" stroke="${ringColor}" stroke-width="${isMaster || highlighted ? 2.8 : 2}" ${isDown ? 'stroke-dasharray="5 3"' : ""} />
     <circle cx="17" cy="18" r="4.5" fill="${statusDot}" />
-    <text x="27" y="22" font-family="monospace" font-size="13" font-weight="700" fill="#0f172a">${escapeXml(shortLabel)}</text>
+    <text x="27" y="22" font-family="monospace" font-size="13" font-weight="700" fill="${titleColor}">${escapeXml(shortLabel)}</text>
     <text x="118" y="21" text-anchor="end" font-family="sans-serif" font-size="9.5" font-weight="600" fill="${isMaster ? "#1d4ed8" : "#64748b"}">${node.role.toUpperCase()}</text>
-    <text x="13" y="39" font-family="monospace" font-size="9.5" fill="#334155">${escapeXml(displayId)}</text>
+    <text x="13" y="39" font-family="monospace" font-size="9.5" fill="${idColor}">${escapeXml(displayId)}</text>
     <rect x="13" y="48" width="46" height="5" rx="2.5" fill="#e2e8f0" />
     <rect x="13" y="48" width="${cpuBarW}" height="5" rx="2.5" fill="${node.cpuPercent >= 85 ? "#ea580c" : "#2563eb"}" />
     <rect x="70" y="48" width="46" height="5" rx="2.5" fill="#e2e8f0" />
