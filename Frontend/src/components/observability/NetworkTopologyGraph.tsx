@@ -12,214 +12,138 @@
  */
 
 import React, { useState } from "react";
+import { Input, Select } from "antd";
+import {
+  CompressOutlined,
+  PauseCircleOutlined,
+  PlayCircleOutlined,
+  SearchOutlined,
+} from "@ant-design/icons";
 import { INetworkLinkMetric, INodeMetric } from "@/types/observability-types";
+import { NodeGroupByMode } from "./topology/TopologyNodeGroupList";
+import VisTopologyCanvas from "./topology/VisTopologyCanvas";
+import { EdgeMetricDisplayMode, TopologyLayoutMode } from "./topology/topology-utils";
 
 interface NetworkTopologyGraphProps {
   masterNodes: INodeMetric[];
   workerNodes: INodeMetric[];
   links: INetworkLinkMetric[];
+  groupBy?: NodeGroupByMode;
+  layoutMode?: TopologyLayoutMode;
 }
+
+const EDGE_METRIC_OPTIONS: { value: EdgeMetricDisplayMode; label: string }[] = [
+  { value: "combined", label: "Mbps + MB/s" },
+  { value: "mbps", label: "Bandwidth (Mbps)" },
+  { value: "bytes", label: "Transfer Rate (MB/s)" },
+  { value: "pps", label: "Packet Rate (pkt/s)" },
+];
 
 export default function NetworkTopologyGraph({
   masterNodes,
   workerNodes,
   links,
+  groupBy = "none",
+  layoutMode = "force",
 }: NetworkTopologyGraphProps) {
-  const [hoveredLink, setHoveredLink] = useState<string | null>(null);
-  const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+  const [edgeMetricMode, setEdgeMetricMode] = useState<EdgeMetricDisplayMode>("combined");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [physicsEnabled, setPhysicsEnabled] = useState<boolean>(true);
+  const [fitTrigger, setFitTrigger] = useState<number>(0);
 
-  // Layout node coordinates in a 700 x 360 SVG canvas
-  // M0 at top center
-  const masterCoord = { x: 350, y: 70, id: masterNodes[0]?.nodeId || "master-0", shortLabel: "M0" };
-
-  // Place worker nodes horizontally below M0
-  const workerCoords = workerNodes.map((w, idx) => {
-    const totalWorkers = workerNodes.length || 1;
-    // calculate x positions nicely spaced between 140 and 560
-    const startX = 140;
-    const endX = 560;
-    const step = totalWorkers > 1 ? (endX - startX) / (totalWorkers - 1) : 0;
-    const x = totalWorkers === 1 ? 350 : startX + idx * step;
-    const y = 240;
-    return {
-      x,
-      y,
-      id: w.nodeId,
-      shortLabel: `W${idx}`,
-    };
-  });
-
-  const allNodeCoords = [masterCoord, ...workerCoords];
-
-  const getNodePos = (nodeId: string) => {
-    const found = allNodeCoords.find((n) => n.id === nodeId);
-    if (found) return found;
-    // fallback
-    if (nodeId.includes("master")) return masterCoord;
-    return workerCoords[0] || { x: 350, y: 240 };
-  };
-
-  // Helper for link styling based on utilization
-  const getLinkAppearance = (utilization: number) => {
-    if (utilization > 85) {
-      return { stroke: "#f97316", strokeWidth: 4.5, colorClass: "text-orange-700 bg-orange-50 border-orange-200" };
-    }
-    if (utilization >= 65) {
-      return { stroke: "#eab308", strokeWidth: 3, colorClass: "text-amber-700 bg-amber-50 border-amber-200" };
-    }
-    return { stroke: "#22c55e", strokeWidth: 2, colorClass: "text-emerald-700 bg-emerald-50 border-emerald-200" };
-  };
+  const hasNodes = masterNodes.length > 0 || workerNodes.length > 0;
+  const isForceLayout = layoutMode === "force";
 
   return (
-    <div className="bg-white rounded-lg border border-slate-200 p-6 mb-6 shadow-xs">
-      {/* SVG Canvas for Topology */}
-      <div className="relative w-full overflow-hidden flex justify-center">
-        <svg
-          viewBox="0 0 700 320"
-          className="w-full max-w-[700px] h-auto select-none"
-        >
-          {/* Render Links */}
-          {links.map((link) => {
-            const p1 = getNodePos(link.source);
-            const p2 = getNodePos(link.target);
-            const { stroke, strokeWidth } = getLinkAppearance(link.utilizationPercent);
-            const isHovered = hoveredLink === link.id;
-
-            // Midpoint for badge label
-            const midX = (p1.x + p2.x) / 2;
-            const midY = (p1.y + p2.y) / 2;
-
-            return (
-              <g
-                key={link.id}
-                onMouseEnter={() => setHoveredLink(link.id)}
-                onMouseLeave={() => setHoveredLink(null)}
-                className="cursor-pointer"
-              >
-                <line
-                  x1={p1.x}
-                  y1={p1.y}
-                  x2={p2.x}
-                  y2={p2.y}
-                  stroke={isHovered ? "#2563eb" : stroke}
-                  strokeWidth={isHovered ? strokeWidth + 2 : strokeWidth}
-                  strokeLinecap="round"
-                  className="transition-all duration-200"
-                />
-
-                {/* Packet rate pill badge over link midpoint */}
-                <g transform={`translate(${midX}, ${midY})`}>
-                  <rect
-                    x="-34"
-                    y="-11"
-                    width="68"
-                    height="22"
-                    rx="11"
-                    fill="#ffffff"
-                    stroke={isHovered ? "#2563eb" : stroke}
-                    strokeWidth="1.2"
-                    className="shadow-xs transition-all duration-200"
-                  />
-                  <text
-                    x="0"
-                    y="3.5"
-                    textAnchor="middle"
-                    fill="#334155"
-                    fontSize="10"
-                    fontWeight="500"
-                    fontFamily="monospace"
-                  >
-                    {link.packetsPerSecFormatted || `${link.packetsPerSec} pkt/s`}
-                  </text>
-                </g>
-              </g>
-            );
-          })}
-
-          {/* Render Master Node */}
-          <g
-            transform={`translate(${masterCoord.x}, ${masterCoord.y})`}
-            onMouseEnter={() => setHoveredNode(masterCoord.id)}
-            onMouseLeave={() => setHoveredNode(null)}
-            className="cursor-pointer"
-          >
-            <circle
-              r="24"
-              fill="#ffffff"
-              stroke="#2563eb"
-              strokeWidth="2.5"
-              className="transition-transform duration-150 hover:scale-105"
+    <div className="bg-white rounded-lg border border-slate-200 p-5 shadow-xs space-y-4">
+      {/* Topology Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              Edge Label
+            </span>
+            <Select<EdgeMetricDisplayMode>
+              size="small"
+              value={edgeMetricMode}
+              onChange={(val) => setEdgeMetricMode(val)}
+              options={EDGE_METRIC_OPTIONS}
+              className="w-[168px]"
             />
-            <text
-              x="0"
-              y="4.5"
-              textAnchor="middle"
-              fill="#1e40af"
-              fontSize="13"
-              fontWeight="600"
-              fontFamily="sans-serif"
-            >
-              {masterCoord.shortLabel}
-            </text>
-            <text
-              x="0"
-              y="38"
-              textAnchor="middle"
-              fill="#334155"
-              fontSize="11"
-              fontWeight="600"
-              fontFamily="monospace"
-            >
-              {masterCoord.id}
-            </text>
-          </g>
+          </div>
 
-          {/* Render Worker Nodes */}
-          {workerCoords.map((w) => (
-            <g
-              key={w.id}
-              transform={`translate(${w.x}, ${w.y})`}
-              onMouseEnter={() => setHoveredNode(w.id)}
-              onMouseLeave={() => setHoveredNode(null)}
-              className="cursor-pointer"
+          <Input
+            size="small"
+            allowClear
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            prefix={<SearchOutlined className="text-slate-400" />}
+            placeholder="Find node, IP, or host..."
+            className="w-[210px]"
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          {isForceLayout && (
+            <button
+              type="button"
+              onClick={() => setPhysicsEnabled((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
+                physicsEnabled
+                  ? "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                  : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+              }`}
+              title={physicsEnabled ? "Freeze force simulation" : "Resume force simulation"}
             >
-              <circle
-                r="24"
-                fill="#ffffff"
-                stroke="#64748b"
-                strokeWidth="2"
-                className="transition-transform duration-150 hover:scale-105"
-              />
-              <text
-                x="0"
-                y="4.5"
-                textAnchor="middle"
-                fill="#334155"
-                fontSize="13"
-                fontWeight="600"
-                fontFamily="sans-serif"
-              >
-                {w.shortLabel}
-              </text>
-              <text
-                x="0"
-                y="38"
-                textAnchor="middle"
-                fill="#334155"
-                fontSize="11"
-                fontWeight="600"
-                fontFamily="monospace"
-              >
-                {w.id}
-              </text>
-            </g>
-          ))}
-        </svg>
+              {physicsEnabled ? (
+                <>
+                  <PauseCircleOutlined />
+                  <span>Freeze Layout</span>
+                </>
+              ) : (
+                <>
+                  <PlayCircleOutlined />
+                  <span>Resume Physics</span>
+                </>
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setFitTrigger((prev) => prev + 1)}
+            disabled={!hasNodes}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-40 transition-colors"
+            title="Fit all nodes to canvas"
+          >
+            <CompressOutlined />
+            <span>Fit View</span>
+          </button>
+        </div>
       </div>
 
-      {/* Legend & Note Footer */}
-      <div className="flex flex-wrap items-center justify-between pt-4 mt-2 border-t border-slate-100 text-xs text-slate-500">
-        <div className="flex items-center gap-5">
+      {/* Interactive vis-network Canvas */}
+      {hasNodes ? (
+        <VisTopologyCanvas
+          masterNodes={masterNodes}
+          workerNodes={workerNodes}
+          links={links}
+          groupBy={groupBy}
+          layoutMode={layoutMode}
+          edgeMetricMode={edgeMetricMode}
+          searchQuery={searchQuery}
+          physicsEnabled={physicsEnabled}
+          fitTrigger={fitTrigger}
+        />
+      ) : (
+        <div className="h-[320px] rounded-lg border border-dashed border-slate-200 bg-slate-50/50 flex flex-col items-center justify-center text-slate-400 text-sm">
+          <span>No master or worker nodes discovered for this cluster yet.</span>
+        </div>
+      )}
+
+      {/* Legend & Interaction Note Footer */}
+      <div className="flex flex-wrap items-center justify-between pt-3 border-t border-slate-100 text-xs text-slate-500 gap-2">
+        <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
             <span>&lt;65% normal</span>
@@ -230,12 +154,16 @@ export default function NetworkTopologyGraph({
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-orange-600" />
-            <span>&gt;85% saturated / down</span>
+            <span>&gt;85% saturated</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
+            <span>0 Mbps / node down</span>
           </div>
         </div>
 
-        <div className="text-slate-400 italic mt-1 sm:mt-0 font-normal">
-          Line thickness and color ∝ bandwidth utilization
+        <div className="text-slate-400 italic font-normal">
+          Drag to pan · Scroll to zoom · Click node/link to inspect · Line width ∝ bandwidth
         </div>
       </div>
     </div>

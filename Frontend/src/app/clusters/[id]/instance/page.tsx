@@ -275,6 +275,7 @@ export default function InstancePage({ params }: { params: { id: string } }) {
             masterNodes={data?.masterNodes || []}
             workerNodes={data?.workerNodes || []}
             links={data?.networkLinks || []}
+            groupBy={groupBy}
           />
 
           {/* Links Table */}
