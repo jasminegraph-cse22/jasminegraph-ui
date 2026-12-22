@@ -85,6 +85,8 @@ export interface VisTopologyCanvasProps {
   searchQuery: string;
   physicsEnabled: boolean;
   fitTrigger: number;
+  zoomPercent?: number;
+  onZoomChange?: (zoomPercent: number) => void;
 }
 
 export default function VisTopologyCanvas({
@@ -97,11 +99,16 @@ export default function VisTopologyCanvas({
   searchQuery,
   physicsEnabled,
   fitTrigger,
+  zoomPercent = 100,
+  onZoomChange,
 }: VisTopologyCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const networkRef = useRef<Network | null>(null);
   const nodesDSRef = useRef<DataSet<IVisNodeItem> | null>(null);
   const edgesDSRef = useRef<DataSet<IVisEdgeItem> | null>(null);
+  const lastSyncedZoomRef = useRef<number>(zoomPercent);
+  const onZoomChangeRef = useRef(onZoomChange);
+  onZoomChangeRef.current = onZoomChange;
 
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const [selection, setSelection] = useState<InspectorSelection | null>(null);
@@ -312,6 +319,7 @@ export default function VisTopologyCanvas({
         tooltipDelay: 120,
         navigationButtons: false,
         keyboard: false,
+        zoomView: false,
       },
       layout: isTree
         ? {
@@ -440,6 +448,19 @@ export default function VisTopologyCanvas({
       }
     });
 
+    const syncScaleFromNetwork = () => {
+      if (networkRef.current !== net) return;
+      const rawPct = Math.round(net.getScale() * 100);
+      const clamped = Math.min(250, Math.max(20, rawPct));
+      lastSyncedZoomRef.current = clamped;
+      onZoomChangeRef.current?.(clamped);
+    };
+
+    net.on("animationFinished", syncScaleFromNetwork);
+    net.on("stabilizationIterationsDone", () => {
+      setTimeout(syncScaleFromNetwork, 50);
+    });
+
     const fitTimer = setTimeout(() => {
       if (networkRef.current === net) {
         net.fit({ animation: { duration: 300, easingFunction: "easeInOutQuad" } });
@@ -522,6 +543,15 @@ export default function VisTopologyCanvas({
       });
     }
   }, [fitTrigger]);
+
+  // Apply slider zoom scale changes smoothly without capturing page wheel scroll
+  useEffect(() => {
+    const net = networkRef.current;
+    if (!net) return;
+    if (Math.abs(zoomPercent - lastSyncedZoomRef.current) < 1) return;
+    lastSyncedZoomRef.current = zoomPercent;
+    net.moveTo({ scale: zoomPercent / 100 });
+  }, [zoomPercent]);
 
   return (
     <div>

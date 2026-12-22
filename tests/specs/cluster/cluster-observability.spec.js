@@ -196,6 +196,17 @@ test.describe('Cluster Observability E2E Verification', () => {
         uptime: '1d 9h',
         restarts: 1,
       },
+      {
+        nodeId: 'worker-2-down',
+        role: 'Worker',
+        hostName: 'jg-host-beta',
+        ipAddress: '—',
+        status: 'Down',
+        cpuPercent: 0,
+        memoryPercent: 0,
+        uptime: '0m',
+        restarts: 3,
+      },
     ];
     const networkLinks = [
       {
@@ -225,6 +236,20 @@ test.describe('Cluster Observability E2E Verification', () => {
         usedBandwidthMbps: 720.0,
         capacityBandwidthMbps: 1000,
         utilizationPercent: 72.0,
+      },
+      {
+        id: 'master-0->worker-2-down',
+        source: 'master-0',
+        target: 'worker-2-down',
+        bytesPerSec: 0,
+        bytesPerSecFormatted: '0 B/s',
+        rxBytesPerSec: 0,
+        txBytesPerSec: 0,
+        packetsPerSec: 0,
+        packetsPerSecFormatted: '0 pkt/s',
+        usedBandwidthMbps: 0,
+        capacityBandwidthMbps: 1000,
+        utilizationPercent: 0,
       },
     ];
 
@@ -283,14 +308,22 @@ test.describe('Cluster Observability E2E Verification', () => {
 
     await page.goto(`/clusters/${clusterId}/instance`);
 
-    // 1. Grouped Node Details sections by Host
+    // 1. Grouped Node Details sections by Host + Hide Down Workers filter
     await page.getByRole('button', { name: 'Host', exact: true }).click();
     await expect(page.getByText('jg-host-alpha').first()).toBeVisible();
     await expect(page.getByText('jg-host-beta').first()).toBeVisible();
+    await expect(page.getByText('worker-2-down')).toBeVisible();
 
-    // 2. vis-network Force-Directed Canvas + Compound Group Clustering
+    await page.getByRole('switch', { name: 'Hide down workers' }).click();
+    await expect(page.getByText('worker-2-down')).toHaveCount(0);
+
+    // 2. vis-network Force-Directed Canvas + Zoom Slider + Compound Group Clustering
     await page.getByRole('button', { name: 'Network Connectivity' }).click();
     await expect(page.locator('canvas').first()).toBeVisible();
+    await expect(page.getByText('worker-2-down')).toHaveCount(0);
+    await expect(page.getByLabel('Topology zoom control')).toBeVisible();
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await page.getByRole('button', { name: 'Zoom out' }).click();
     await expect(page.getByRole('button', { name: 'Collapse All' })).toBeVisible();
     await page.getByRole('button', { name: 'Collapse All' }).click();
     await page.getByRole('button', { name: 'Expand All' }).click();

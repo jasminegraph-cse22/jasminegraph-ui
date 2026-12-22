@@ -12,7 +12,7 @@
  */
 
 import React, { useState } from "react";
-import { Input, Select } from "antd";
+import { Input, Select, Slider } from "antd";
 import {
   ApartmentOutlined,
   CompressOutlined,
@@ -21,6 +21,8 @@ import {
   PlayCircleOutlined,
   SearchOutlined,
   TableOutlined,
+  ZoomInOutlined,
+  ZoomOutOutlined,
 } from "@ant-design/icons";
 import { INetworkLinkMetric, INodeMetric } from "@/types/observability-types";
 import { NodeGroupByMode } from "./topology/TopologyNodeGroupList";
@@ -31,11 +33,16 @@ import { EdgeMetricDisplayMode, TopologyLayoutMode } from "./topology/topology-u
 type TopologyViewMode = "force" | "hierarchical" | "matrix";
 type HierarchicalSubMode = "radial-star" | "hierarchical-tree";
 
+const MIN_ZOOM_PERCENT = 20;
+const MAX_ZOOM_PERCENT = 250;
+const ZOOM_STEP_PERCENT = 15;
+
 interface NetworkTopologyGraphProps {
   masterNodes: INodeMetric[];
   workerNodes: INodeMetric[];
   links: INetworkLinkMetric[];
   groupBy?: NodeGroupByMode;
+  hiddenDownWorkerCount?: number;
 }
 
 const EDGE_METRIC_OPTIONS: { value: EdgeMetricDisplayMode; label: string }[] = [
@@ -60,6 +67,7 @@ export default function NetworkTopologyGraph({
   workerNodes,
   links,
   groupBy = "none",
+  hiddenDownWorkerCount = 0,
 }: NetworkTopologyGraphProps) {
   const [viewMode, setViewMode] = useState<TopologyViewMode>("force");
   const [hierarchicalSubMode, setHierarchicalSubMode] =
@@ -68,12 +76,19 @@ export default function NetworkTopologyGraph({
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [physicsEnabled, setPhysicsEnabled] = useState<boolean>(true);
   const [fitTrigger, setFitTrigger] = useState<number>(0);
+  const [zoomPercent, setZoomPercent] = useState<number>(100);
 
   const hasNodes = masterNodes.length > 0 || workerNodes.length > 0;
   const isForceView = viewMode === "force";
   const isGraphView = viewMode !== "matrix";
   const activeLayoutMode: TopologyLayoutMode =
     viewMode === "force" ? "force" : hierarchicalSubMode;
+
+  const stepZoom = (delta: number) => {
+    setZoomPercent((prev) =>
+      Math.min(MAX_ZOOM_PERCENT, Math.max(MIN_ZOOM_PERCENT, prev + delta))
+    );
+  };
 
   return (
     <div className="bg-white rounded-lg border border-slate-200 p-5 shadow-xs space-y-4">
@@ -158,7 +173,49 @@ export default function NetworkTopologyGraph({
         </div>
 
         {isGraphView && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Smooth Zoom Slider Control (replaces wheel-scroll zoom) */}
+            <div
+              className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-slate-50 border border-slate-200"
+              aria-label="Topology zoom control"
+            >
+              <button
+                type="button"
+                onClick={() => stepZoom(-ZOOM_STEP_PERCENT)}
+                disabled={!hasNodes || zoomPercent <= MIN_ZOOM_PERCENT}
+                className="text-slate-500 hover:text-slate-800 disabled:opacity-35 text-xs flex items-center"
+                aria-label="Zoom out"
+                title="Zoom out"
+              >
+                <ZoomOutOutlined />
+              </button>
+              <div className="w-24">
+                <Slider
+                  min={MIN_ZOOM_PERCENT}
+                  max={MAX_ZOOM_PERCENT}
+                  step={1}
+                  value={zoomPercent}
+                  disabled={!hasNodes}
+                  onChange={(val) => setZoomPercent(val)}
+                  tooltip={{ formatter: (val) => `${val}%` }}
+                  className="m-0"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => stepZoom(ZOOM_STEP_PERCENT)}
+                disabled={!hasNodes || zoomPercent >= MAX_ZOOM_PERCENT}
+                className="text-slate-500 hover:text-slate-800 disabled:opacity-35 text-xs flex items-center"
+                aria-label="Zoom in"
+                title="Zoom in"
+              >
+                <ZoomInOutlined />
+              </button>
+              <span className="font-mono text-[11px] text-slate-600 w-9 text-right select-none">
+                {zoomPercent}%
+              </span>
+            </div>
+
             {isForceView && (
               <button
                 type="button"
@@ -201,7 +258,11 @@ export default function NetworkTopologyGraph({
       {/* Main Visualization Viewport */}
       {!hasNodes ? (
         <div className="h-[320px] rounded-lg border border-dashed border-slate-200 bg-slate-50/50 flex flex-col items-center justify-center text-slate-400 text-sm">
-          <span>No master or worker nodes discovered for this cluster yet.</span>
+          <span>
+            {hiddenDownWorkerCount > 0
+              ? `All ${hiddenDownWorkerCount} discovered worker nodes are down and currently hidden.`
+              : "No master or worker nodes discovered for this cluster yet."}
+          </span>
         </div>
       ) : viewMode === "matrix" ? (
         <TopologyHeatmapMatrix
@@ -223,6 +284,8 @@ export default function NetworkTopologyGraph({
           searchQuery={searchQuery}
           physicsEnabled={physicsEnabled}
           fitTrigger={fitTrigger}
+          zoomPercent={zoomPercent}
+          onZoomChange={setZoomPercent}
         />
       )}
 
@@ -249,7 +312,7 @@ export default function NetworkTopologyGraph({
 
         <div className="text-slate-400 italic font-normal">
           {isGraphView
-            ? "Drag to pan · Scroll to zoom · Click node/link to inspect · Line width ∝ bandwidth"
+            ? "Drag to pan · Use slider to zoom · Click node/link to inspect · Line width ∝ bandwidth"
             : "Click any cell to inspect full RX/TX transfer rate and bandwidth details"}
         </div>
       </div>

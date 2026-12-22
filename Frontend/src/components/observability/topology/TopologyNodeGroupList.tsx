@@ -36,11 +36,13 @@ const GROUP_ACCENTS = [
 interface TopologyNodeGroupListProps {
   nodes: INodeMetric[];
   groupBy: NodeGroupByMode;
+  hiddenDownWorkerCount?: number;
 }
 
 export default function TopologyNodeGroupList({
   nodes,
   groupBy,
+  hiddenDownWorkerCount = 0,
 }: TopologyNodeGroupListProps) {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
@@ -74,7 +76,9 @@ export default function TopologyNodeGroupList({
   if (nodes.length === 0) {
     return (
       <div className="bg-slate-50 border border-slate-200 rounded-lg p-10 text-center text-sm text-slate-500">
-        No live compute nodes detected for this cluster.
+        {hiddenDownWorkerCount > 0
+          ? `All ${hiddenDownWorkerCount} discovered worker nodes are down and currently hidden.`
+          : "No live compute nodes detected for this cluster."}
       </div>
     );
   }

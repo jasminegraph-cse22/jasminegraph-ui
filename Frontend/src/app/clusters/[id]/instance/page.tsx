@@ -14,7 +14,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Table, Spin } from "antd";
+import { Switch, Table, Spin } from "antd";
 import type { TableProps } from "antd";
 import { AppstoreOutlined, PartitionOutlined } from "@ant-design/icons";
 import {
@@ -55,6 +55,7 @@ function formatBytesRate(bps?: number): string {
 export default function InstancePage({ params }: { params: { id: string } }) {
   const [activeSubView, setActiveSubView] = useState<SubViewType>("nodes");
   const [groupBy, setGroupBy] = useState<NodeGroupByMode>("none");
+  const [hideDownWorkers, setHideDownWorkers] = useState<boolean>(false);
   const [linkPage, setLinkPage] = useState<number>(1);
   const [linkPageSize, setLinkPageSize] = useState<number>(10);
   const [loading, setLoading] = useState<boolean>(true);
@@ -121,10 +122,21 @@ export default function InstancePage({ params }: { params: { id: string } }) {
     };
   }, [params.id]);
 
-  const allNodes: INodeMetric[] = [
-    ...(data?.masterNodes || []),
-    ...(data?.workerNodes || []),
-  ];
+  const rawMasterNodes = data?.masterNodes || [];
+  const rawWorkerNodes = data?.workerNodes || [];
+  const downWorkerIds = new Set(
+    rawWorkerNodes.filter((w) => w.status === "Down").map((w) => w.nodeId)
+  );
+  const downWorkerCount = downWorkerIds.size;
+  const visibleWorkerNodes = hideDownWorkers
+    ? rawWorkerNodes.filter((w) => w.status !== "Down")
+    : rawWorkerNodes;
+  const allNodes: INodeMetric[] = [...rawMasterNodes, ...visibleWorkerNodes];
+  const visibleNetworkLinks: INetworkLinkMetric[] = hideDownWorkers
+    ? (data?.networkLinks || []).filter(
+        (l) => !downWorkerIds.has(l.source) && !downWorkerIds.has(l.target)
+      )
+    : data?.networkLinks || [];
 
   // Table columns for Network Links (Page 3)
   const linkColumns: TableProps<INetworkLinkMetric>["columns"] = [
@@ -239,32 +251,56 @@ export default function InstancePage({ params }: { params: { id: string } }) {
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-            Group by
-          </span>
-          <div className="inline-flex items-center bg-slate-50 p-0.5 rounded-md border border-slate-200">
-            {GROUP_BY_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setGroupBy(opt.value)}
-                className={`px-2.5 py-1 rounded text-xs font-medium transition-all ${
-                  groupBy === opt.value
-                    ? "bg-white text-slate-900 font-semibold shadow-xs border border-slate-200"
-                    : "text-slate-500 hover:text-slate-800 border border-transparent"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+            <Switch
+              size="small"
+              checked={hideDownWorkers}
+              onChange={(checked) => {
+                setHideDownWorkers(checked);
+                setLinkPage(1);
+              }}
+              aria-label="Hide down workers"
+            />
+            <span className="font-medium">Hide down workers</span>
+            {downWorkerCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-slate-100 text-slate-600 border border-slate-200">
+                {downWorkerCount}
+              </span>
+            )}
+          </label>
+
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              Group by
+            </span>
+            <div className="inline-flex items-center bg-slate-50 p-0.5 rounded-md border border-slate-200">
+              {GROUP_BY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setGroupBy(opt.value)}
+                  className={`px-2.5 py-1 rounded text-xs font-medium transition-all ${
+                    groupBy === opt.value
+                      ? "bg-white text-slate-900 font-semibold shadow-xs border border-slate-200"
+                      : "text-slate-500 hover:text-slate-800 border border-transparent"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>
 
       {/* Sub-view 1: Node Cards Grid (Page 2) */}
       {activeSubView === "nodes" && (
-        <TopologyNodeGroupList nodes={allNodes} groupBy={groupBy} />
+        <TopologyNodeGroupList
+          nodes={allNodes}
+          groupBy={groupBy}
+          hiddenDownWorkerCount={hideDownWorkers ? downWorkerCount : 0}
+        />
       )}
 
       {/* Sub-view 2: Network Connectivity (Page 3) */}
@@ -272,20 +308,21 @@ export default function InstancePage({ params }: { params: { id: string } }) {
         <div className="space-y-6">
           {/* Topology Diagram */}
           <NetworkTopologyGraph
-            masterNodes={data?.masterNodes || []}
-            workerNodes={data?.workerNodes || []}
-            links={data?.networkLinks || []}
+            masterNodes={rawMasterNodes}
+            workerNodes={visibleWorkerNodes}
+            links={visibleNetworkLinks}
             groupBy={groupBy}
+            hiddenDownWorkerCount={hideDownWorkers ? downWorkerCount : 0}
           />
 
           {/* Links Table */}
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
             <Table
               columns={linkColumns}
-              dataSource={data?.networkLinks || []}
+              dataSource={visibleNetworkLinks}
               rowKey="id"
               pagination={
-                (data?.networkLinks?.length ?? 0) >= MIN_LINK_PAGINATION_ROWS
+                visibleNetworkLinks.length >= MIN_LINK_PAGINATION_ROWS
                   ? {
                       current: linkPage,
                       pageSize: linkPageSize,
