@@ -19,6 +19,7 @@ import type { TableProps } from "antd";
 import { AppstoreOutlined, PartitionOutlined } from "@ant-design/icons";
 import {
   getClusterObservabilityMetrics,
+  getNetworkTopologyMetrics,
   getNodeMetrics,
 } from "@/services/observability-service";
 import {
@@ -26,15 +27,36 @@ import {
   INetworkLinkMetric,
   INodeMetric,
 } from "@/types/observability-types";
-import NodeCard from "@/components/observability/NodeCard";
+import TopologyNodeGroupList, {
+  NodeGroupByMode,
+} from "@/components/observability/topology/TopologyNodeGroupList";
 import NetworkTopologyGraph from "@/components/observability/NetworkTopologyGraph";
 import ObservabilityProgressBar from "@/components/observability/ObservabilityProgressBar";
 import useAccessToken from "@/hooks/useAccessToken";
 
 type SubViewType = "nodes" | "network";
 
+const MIN_LINK_PAGINATION_ROWS = 5;
+
+const GROUP_BY_OPTIONS: Array<{ value: NodeGroupByMode; label: string }> = [
+  { value: "none", label: "None" },
+  { value: "host", label: "Host" },
+  { value: "status", label: "Status" },
+  { value: "role", label: "Role" },
+];
+
+function formatBytesRate(bps?: number): string {
+  if (!bps || !Number.isFinite(bps) || bps <= 0) return "0 B/s";
+  if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
+  if (bps >= 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
+  return `${Math.round(bps)} B/s`;
+}
+
 export default function InstancePage({ params }: { params: { id: string } }) {
   const [activeSubView, setActiveSubView] = useState<SubViewType>("nodes");
+  const [groupBy, setGroupBy] = useState<NodeGroupByMode>("none");
+  const [linkPage, setLinkPage] = useState<number>(1);
+  const [linkPageSize, setLinkPageSize] = useState<number>(10);
   const [loading, setLoading] = useState<boolean>(true);
   const [data, setData] = useState<IClusterObservabilityData | null>(null);
   const { getSrvAccessToken } = useAccessToken();
@@ -64,21 +86,27 @@ export default function InstancePage({ params }: { params: { id: string } }) {
       pollInFlight = true;
       try {
         const token = getSrvAccessToken();
-        const latestNodes = await getNodeMetrics(params.id, token);
-        if (
-          isMounted &&
-          (latestNodes.masterNodes.length > 0 || latestNodes.workerNodes.length > 0)
-        ) {
-          setData((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  workerCount: latestNodes.workerNodes.length,
-                  masterNodes: latestNodes.masterNodes,
-                  workerNodes: latestNodes.workerNodes,
-                }
-              : prev
-          );
+        const [latestNodes, latestLinks] = await Promise.all([
+          getNodeMetrics(params.id, token),
+          getNetworkTopologyMetrics(params.id, token),
+        ]);
+        if (isMounted) {
+          setData((prev) => {
+            if (!prev) return prev;
+            const hasNodes =
+              latestNodes.masterNodes.length > 0 || latestNodes.workerNodes.length > 0;
+            return {
+              ...prev,
+              ...(hasNodes
+                ? {
+                    workerCount: latestNodes.workerNodes.length,
+                    masterNodes: latestNodes.masterNodes,
+                    workerNodes: latestNodes.workerNodes,
+                  }
+                : {}),
+              networkLinks: latestLinks.length > 0 ? latestLinks : prev.networkLinks,
+            };
+          });
         }
       } catch {
         // Keep previous snapshot on transient errors
@@ -108,6 +136,26 @@ export default function InstancePage({ params }: { params: { id: string } }) {
           {record.source} <span className="text-slate-400 mx-1">↔</span> {record.target}
         </span>
       ),
+    },
+    {
+      title: "Transfer Rate",
+      key: "transferRate",
+      render: (_, record: INetworkLinkMetric) => {
+        const totalLabel =
+          record.bytesPerSecFormatted || formatBytesRate(record.bytesPerSec);
+        const hasSplit =
+          record.rxBytesPerSec !== undefined || record.txBytesPerSec !== undefined;
+        return (
+          <div className="font-mono text-xs">
+            <span className="font-semibold text-slate-800">{totalLabel}</span>
+            {hasSplit && (
+              <span className="text-slate-400 text-[11px] ml-1.5">
+                (↓{formatBytesRate(record.rxBytesPerSec)} ↑{formatBytesRate(record.txBytesPerSec)})
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       title: "Packets / sec",
@@ -161,48 +209,62 @@ export default function InstancePage({ params }: { params: { id: string } }) {
         </p>
       </div>
 
-      {/* Sub-navigation Segmented Control / Pills */}
-      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-        <button
-          type="button"
-          onClick={() => setActiveSubView("nodes")}
-          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-medium transition-all ${
-            activeSubView === "nodes"
-              ? "bg-slate-100 text-slate-900 font-semibold shadow-xs border border-slate-200"
-              : "text-slate-500 hover:text-slate-800 hover:bg-slate-50 border border-transparent"
-          }`}
-        >
-          <AppstoreOutlined className="text-sm" />
-          <span>Node Details</span>
-        </button>
+      {/* Sub-navigation Segmented Control / Pills + Grouping Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveSubView("nodes")}
+            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-medium transition-all ${
+              activeSubView === "nodes"
+                ? "bg-slate-100 text-slate-900 font-semibold shadow-xs border border-slate-200"
+                : "text-slate-500 hover:text-slate-800 hover:bg-slate-50 border border-transparent"
+            }`}
+          >
+            <AppstoreOutlined className="text-sm" />
+            <span>Node Details</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveSubView("network")}
-          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-medium transition-all ${
-            activeSubView === "network"
-              ? "bg-slate-100 text-slate-900 font-semibold shadow-xs border border-slate-200"
-              : "text-slate-500 hover:text-slate-800 hover:bg-slate-50 border border-transparent"
-          }`}
-        >
-          <PartitionOutlined className="text-sm" />
-          <span>Network Connectivity</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubView("network")}
+            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-medium transition-all ${
+              activeSubView === "network"
+                ? "bg-slate-100 text-slate-900 font-semibold shadow-xs border border-slate-200"
+                : "text-slate-500 hover:text-slate-800 hover:bg-slate-50 border border-transparent"
+            }`}
+          >
+            <PartitionOutlined className="text-sm" />
+            <span>Network Connectivity</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            Group by
+          </span>
+          <div className="inline-flex items-center bg-slate-50 p-0.5 rounded-md border border-slate-200">
+            {GROUP_BY_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setGroupBy(opt.value)}
+                className={`px-2.5 py-1 rounded text-xs font-medium transition-all ${
+                  groupBy === opt.value
+                    ? "bg-white text-slate-900 font-semibold shadow-xs border border-slate-200"
+                    : "text-slate-500 hover:text-slate-800 border border-transparent"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Sub-view 1: Node Cards Grid (Page 2) */}
       {activeSubView === "nodes" && (
-        allNodes.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {allNodes.map((node) => (
-              <NodeCard key={node.nodeId} node={node} />
-            ))}
-          </div>
-        ) : (
-          <div className="bg-slate-50 border border-slate-200 rounded-lg p-10 text-center text-sm text-slate-500">
-            No live compute nodes detected for this cluster.
-          </div>
-        )
+        <TopologyNodeGroupList nodes={allNodes} groupBy={groupBy} />
       )}
 
       {/* Sub-view 2: Network Connectivity (Page 3) */}
@@ -221,7 +283,21 @@ export default function InstancePage({ params }: { params: { id: string } }) {
               columns={linkColumns}
               dataSource={data?.networkLinks || []}
               rowKey="id"
-              pagination={false}
+              pagination={
+                (data?.networkLinks?.length ?? 0) >= MIN_LINK_PAGINATION_ROWS
+                  ? {
+                      current: linkPage,
+                      pageSize: linkPageSize,
+                      showSizeChanger: true,
+                      pageSizeOptions: ["5", "10", "20", "50"],
+                      showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} links`,
+                      onChange: (page, pageSize) => {
+                        setLinkPage(page);
+                        setLinkPageSize(pageSize);
+                      },
+                    }
+                  : false
+              }
               size="middle"
             />
           </div>

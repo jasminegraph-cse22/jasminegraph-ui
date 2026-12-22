@@ -41,8 +41,14 @@ export default function NodeCard({ node }: NodeCardProps) {
         </span>
       </div>
 
-      {/* Node Metadata (Pod or Container) */}
+      {/* Node Metadata (Host, Pod or Container) */}
       <div className="text-xs text-slate-500 space-y-1 mb-4">
+        {node.hostName && (
+          <p className="truncate">
+            <span className="text-slate-400">Host: </span>
+            <span className="text-slate-700 font-mono">{node.hostName}</span>
+          </p>
+        )}
         {node.podName && (
           <p className="truncate">
             <span className="text-slate-400">Pod: </span>
