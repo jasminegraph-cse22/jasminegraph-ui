@@ -14,22 +14,28 @@
 import React, { useState } from "react";
 import { Input, Select } from "antd";
 import {
+  ApartmentOutlined,
   CompressOutlined,
+  DeploymentUnitOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   SearchOutlined,
+  TableOutlined,
 } from "@ant-design/icons";
 import { INetworkLinkMetric, INodeMetric } from "@/types/observability-types";
 import { NodeGroupByMode } from "./topology/TopologyNodeGroupList";
+import TopologyHeatmapMatrix from "./topology/TopologyHeatmapMatrix";
 import VisTopologyCanvas from "./topology/VisTopologyCanvas";
 import { EdgeMetricDisplayMode, TopologyLayoutMode } from "./topology/topology-utils";
+
+type TopologyViewMode = "force" | "hierarchical" | "matrix";
+type HierarchicalSubMode = "radial-star" | "hierarchical-tree";
 
 interface NetworkTopologyGraphProps {
   masterNodes: INodeMetric[];
   workerNodes: INodeMetric[];
   links: INetworkLinkMetric[];
   groupBy?: NodeGroupByMode;
-  layoutMode?: TopologyLayoutMode;
 }
 
 const EDGE_METRIC_OPTIONS: { value: EdgeMetricDisplayMode; label: string }[] = [
@@ -39,29 +45,97 @@ const EDGE_METRIC_OPTIONS: { value: EdgeMetricDisplayMode; label: string }[] = [
   { value: "pps", label: "Packet Rate (pkt/s)" },
 ];
 
+const VIEW_MODE_OPTIONS: {
+  value: TopologyViewMode;
+  label: string;
+  icon: React.ReactNode;
+}[] = [
+  { value: "force", label: "Force-Directed", icon: <DeploymentUnitOutlined /> },
+  { value: "hierarchical", label: "Hierarchical / Radial", icon: <ApartmentOutlined /> },
+  { value: "matrix", label: "Bandwidth Matrix", icon: <TableOutlined /> },
+];
+
 export default function NetworkTopologyGraph({
   masterNodes,
   workerNodes,
   links,
   groupBy = "none",
-  layoutMode = "force",
 }: NetworkTopologyGraphProps) {
+  const [viewMode, setViewMode] = useState<TopologyViewMode>("force");
+  const [hierarchicalSubMode, setHierarchicalSubMode] =
+    useState<HierarchicalSubMode>("radial-star");
   const [edgeMetricMode, setEdgeMetricMode] = useState<EdgeMetricDisplayMode>("combined");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [physicsEnabled, setPhysicsEnabled] = useState<boolean>(true);
   const [fitTrigger, setFitTrigger] = useState<number>(0);
 
   const hasNodes = masterNodes.length > 0 || workerNodes.length > 0;
-  const isForceLayout = layoutMode === "force";
+  const isForceView = viewMode === "force";
+  const isGraphView = viewMode !== "matrix";
+  const activeLayoutMode: TopologyLayoutMode =
+    viewMode === "force" ? "force" : hierarchicalSubMode;
 
   return (
     <div className="bg-white rounded-lg border border-slate-200 p-5 shadow-xs space-y-4">
-      {/* Topology Toolbar */}
+      {/* Visualization Mode Switcher Row */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+        <div className="inline-flex items-center bg-slate-50 p-0.5 rounded-md border border-slate-200">
+          {VIEW_MODE_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setViewMode(opt.value)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-all ${
+                viewMode === opt.value
+                  ? "bg-white text-slate-900 font-semibold shadow-xs border border-slate-200"
+                  : "text-slate-500 hover:text-slate-800 border border-transparent"
+              }`}
+            >
+              {opt.icon}
+              <span>{opt.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {viewMode === "hierarchical" && (
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              Layout
+            </span>
+            <div className="inline-flex items-center bg-slate-50 p-0.5 rounded-md border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setHierarchicalSubMode("radial-star")}
+                className={`px-2.5 py-1 rounded text-xs font-medium transition-all ${
+                  hierarchicalSubMode === "radial-star"
+                    ? "bg-white text-slate-900 font-semibold shadow-xs border border-slate-200"
+                    : "text-slate-500 hover:text-slate-800 border border-transparent"
+                }`}
+              >
+                Radial Star
+              </button>
+              <button
+                type="button"
+                onClick={() => setHierarchicalSubMode("hierarchical-tree")}
+                className={`px-2.5 py-1 rounded text-xs font-medium transition-all ${
+                  hierarchicalSubMode === "hierarchical-tree"
+                    ? "bg-white text-slate-900 font-semibold shadow-xs border border-slate-200"
+                    : "text-slate-500 hover:text-slate-800 border border-transparent"
+                }`}
+              >
+                Top-Down Tree
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Topology Controls Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              Edge Label
+              {isGraphView ? "Edge Label" : "Cell Metric"}
             </span>
             <Select<EdgeMetricDisplayMode>
               size="small"
@@ -83,62 +157,73 @@ export default function NetworkTopologyGraph({
           />
         </div>
 
-        <div className="flex items-center gap-2">
-          {isForceLayout && (
+        {isGraphView && (
+          <div className="flex items-center gap-2">
+            {isForceView && (
+              <button
+                type="button"
+                onClick={() => setPhysicsEnabled((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
+                  physicsEnabled
+                    ? "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                    : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                }`}
+                title={physicsEnabled ? "Freeze force simulation" : "Resume force simulation"}
+              >
+                {physicsEnabled ? (
+                  <>
+                    <PauseCircleOutlined />
+                    <span>Freeze Layout</span>
+                  </>
+                ) : (
+                  <>
+                    <PlayCircleOutlined />
+                    <span>Resume Physics</span>
+                  </>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => setPhysicsEnabled((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
-                physicsEnabled
-                  ? "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                  : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
-              }`}
-              title={physicsEnabled ? "Freeze force simulation" : "Resume force simulation"}
+              onClick={() => setFitTrigger((prev) => prev + 1)}
+              disabled={!hasNodes}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-40 transition-colors"
+              title="Fit all nodes to canvas"
             >
-              {physicsEnabled ? (
-                <>
-                  <PauseCircleOutlined />
-                  <span>Freeze Layout</span>
-                </>
-              ) : (
-                <>
-                  <PlayCircleOutlined />
-                  <span>Resume Physics</span>
-                </>
-              )}
+              <CompressOutlined />
+              <span>Fit View</span>
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setFitTrigger((prev) => prev + 1)}
-            disabled={!hasNodes}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-40 transition-colors"
-            title="Fit all nodes to canvas"
-          >
-            <CompressOutlined />
-            <span>Fit View</span>
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
-      {/* Interactive vis-network Canvas */}
-      {hasNodes ? (
+      {/* Main Visualization Viewport */}
+      {!hasNodes ? (
+        <div className="h-[320px] rounded-lg border border-dashed border-slate-200 bg-slate-50/50 flex flex-col items-center justify-center text-slate-400 text-sm">
+          <span>No master or worker nodes discovered for this cluster yet.</span>
+        </div>
+      ) : viewMode === "matrix" ? (
+        <TopologyHeatmapMatrix
+          masterNodes={masterNodes}
+          workerNodes={workerNodes}
+          links={links}
+          groupBy={groupBy}
+          edgeMetricMode={edgeMetricMode}
+          searchQuery={searchQuery}
+        />
+      ) : (
         <VisTopologyCanvas
           masterNodes={masterNodes}
           workerNodes={workerNodes}
           links={links}
           groupBy={groupBy}
-          layoutMode={layoutMode}
+          layoutMode={activeLayoutMode}
           edgeMetricMode={edgeMetricMode}
           searchQuery={searchQuery}
           physicsEnabled={physicsEnabled}
           fitTrigger={fitTrigger}
         />
-      ) : (
-        <div className="h-[320px] rounded-lg border border-dashed border-slate-200 bg-slate-50/50 flex flex-col items-center justify-center text-slate-400 text-sm">
-          <span>No master or worker nodes discovered for this cluster yet.</span>
-        </div>
       )}
 
       {/* Legend & Interaction Note Footer */}
@@ -163,7 +248,9 @@ export default function NetworkTopologyGraph({
         </div>
 
         <div className="text-slate-400 italic font-normal">
-          Drag to pan · Scroll to zoom · Click node/link to inspect · Line width ∝ bandwidth
+          {isGraphView
+            ? "Drag to pan · Scroll to zoom · Click node/link to inspect · Line width ∝ bandwidth"
+            : "Click any cell to inspect full RX/TX transfer rate and bandwidth details"}
         </div>
       </div>
     </div>

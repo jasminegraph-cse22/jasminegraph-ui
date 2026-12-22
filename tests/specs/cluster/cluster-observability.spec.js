@@ -67,10 +67,29 @@ test.describe('Cluster Observability E2E Verification', () => {
     await expect(page.getByRole('button', { name: 'Node Details' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Network Connectivity' })).toBeVisible();
 
-    // 3. Instance -> Network Connectivity sub-tab
+    // Verify grouping controls on Node Details view
+    await expect(page.getByRole('button', { name: 'Host', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Host', exact: true }).click();
+    await page.getByRole('button', { name: 'Status', exact: true }).click();
+    await page.getByRole('button', { name: 'None', exact: true }).click();
+
+    // 3. Instance -> Network Connectivity sub-tab (vis-network topology & view modes)
     await page.getByRole('button', { name: 'Network Connectivity' }).click();
-    await expect(page.locator('svg').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Force-Directed/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Hierarchical \/ Radial/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Bandwidth Matrix/i })).toBeVisible();
+    await expect(page.locator('canvas').first()).toBeVisible();
+
+    // Switch through Hierarchical/Radial and Bandwidth Matrix views
+    await page.getByRole('button', { name: /Hierarchical \/ Radial/i }).click();
+    await expect(page.getByRole('button', { name: 'Radial Star' })).toBeVisible();
+    await page.getByRole('button', { name: 'Top-Down Tree' }).click();
+    await expect(page.locator('canvas').first()).toBeVisible();
+
+    await page.getByRole('button', { name: /Bandwidth Matrix/i }).click();
+    await page.getByRole('button', { name: /Force-Directed/i }).click();
     await expect(page.locator('.ant-table').first()).toBeVisible();
+    await expect(page.getByText('Transfer Rate')).toBeVisible();
 
     // 4. Deployment (/clusters/:id/deployment)
     const deploymentResponsePromise = page.waitForResponse(
