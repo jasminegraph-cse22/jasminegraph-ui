@@ -13,6 +13,7 @@
 
 import fs from "fs";
 import https from "https";
+import os from "os";
 import axios from "axios";
 import {
   ClusterPlatformType,
@@ -43,6 +44,62 @@ export interface IRuntimeDiscoveryResult {
   deploymentSummary: IDeploymentSummary;
 }
 
+interface IContainerStatsSnapshot {
+  cpuPercent: number;
+  memoryPercent: number;
+  rxBytesPerSec: number;
+  txBytesPerSec: number;
+  rxPacketsPerSec: number;
+  txPacketsPerSec: number;
+}
+
+interface IContainerNetSample {
+  tsMs: number;
+  rxBytes: number;
+  txBytes: number;
+  rxPackets: number;
+  txPackets: number;
+}
+
+const ZERO_CONTAINER_STATS: IContainerStatsSnapshot = {
+  cpuPercent: 0,
+  memoryPercent: 0,
+  rxBytesPerSec: 0,
+  txBytesPerSec: 0,
+  rxPacketsPerSec: 0,
+  txPacketsPerSec: 0,
+};
+
+const prevContainerNetSamples = new Map<string, IContainerNetSample>();
+const DOCKER_HOST_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedDockerHostName: string | null = null;
+let cachedDockerHostExpiresAt = 0;
+
+/**
+ * Resolves the Docker Engine daemon host name via /info (cached for 5 minutes).
+ */
+async function fetchDockerHostName(): Promise<string> {
+  const now = Date.now();
+  if (cachedDockerHostName && now < cachedDockerHostExpiresAt) {
+    return cachedDockerHostName;
+  }
+  let resolvedHost = "docker-host";
+  try {
+    const res = await axios.get("http://localhost/info", {
+      socketPath: DOCKER_SOCKET_PATH,
+      timeout: RUNTIME_TIMEOUT_MS,
+    });
+    const daemonName =
+      typeof res.data?.Name === "string" ? res.data.Name.trim() : "";
+    resolvedHost = daemonName || os.hostname() || "docker-host";
+  } catch {
+    resolvedHost = os.hostname() || "docker-host";
+  }
+  cachedDockerHostName = resolvedHost;
+  cachedDockerHostExpiresAt = now + DOCKER_HOST_CACHE_TTL_MS;
+  return resolvedHost;
+}
+
 /**
  * Formats elapsed milliseconds into compact uptime/age string (e.g. "2d 4h", "3h 12m").
  */
@@ -58,11 +115,12 @@ function formatDuration(ms: number): string {
 }
 
 /**
- * Fetches live CPU % and memory % for a single Docker container via Docker Engine stats API.
+ * Fetches live CPU %, memory %, and network RX/TX byte & packet rates
+ * for a single Docker container via Docker Engine stats API.
  */
 async function fetchDockerContainerStats(
   containerId: string
-): Promise<{ cpuPercent: number; memoryPercent: number }> {
+): Promise<IContainerStatsSnapshot> {
   try {
     const res = await axios.get(`http://localhost/containers/${containerId}/stats`, {
       socketPath: DOCKER_SOCKET_PATH,
@@ -88,9 +146,79 @@ async function fetchDockerContainerStats(
     const memUsage = stats?.memory_stats?.usage || 0;
     const memLimit = stats?.memory_stats?.limit || 1;
     const memoryPercent = Math.min(100, Math.round((memUsage / memLimit) * 100));
-    return { cpuPercent, memoryPercent };
+
+    // Sum non-loopback network interface counters from stats.networks
+    const netMap = stats?.networks;
+    let rxBytes = 0;
+    let txBytes = 0;
+    let rxPackets = 0;
+    let txPackets = 0;
+    if (netMap && typeof netMap === "object") {
+      Object.keys(netMap).forEach((iface) => {
+        if (iface === "lo") return;
+        const entry = netMap[iface];
+        rxBytes += Number(entry?.rx_bytes || 0);
+        txBytes += Number(entry?.tx_bytes || 0);
+        rxPackets += Number(entry?.rx_packets || 0);
+        txPackets += Number(entry?.tx_packets || 0);
+      });
+    }
+
+    const parsedReadMs = stats?.read ? Date.parse(stats.read) : NaN;
+    const tsMs = Number.isFinite(parsedReadMs) ? parsedReadMs : Date.now();
+    const prev = prevContainerNetSamples.get(containerId);
+
+    if (prevContainerNetSamples.size > 200) {
+      const cutoff = tsMs - 10 * 60 * 1000;
+      prevContainerNetSamples.forEach((sample, key) => {
+        if (sample.tsMs < cutoff) {
+          prevContainerNetSamples.delete(key);
+        }
+      });
+    }
+
+    let rxBytesPerSec = 0;
+    let txBytesPerSec = 0;
+    let rxPacketsPerSec = 0;
+    let txPacketsPerSec = 0;
+
+    if (
+      prev &&
+      tsMs > prev.tsMs &&
+      rxBytes >= prev.rxBytes &&
+      txBytes >= prev.txBytes &&
+      rxPackets >= prev.rxPackets &&
+      txPackets >= prev.txPackets
+    ) {
+      const elapsedSec = (tsMs - prev.tsMs) / 1000;
+      if (elapsedSec >= 0.05) {
+        rxBytesPerSec = Math.max(0, Math.round((rxBytes - prev.rxBytes) / elapsedSec));
+        txBytesPerSec = Math.max(0, Math.round((txBytes - prev.txBytes) / elapsedSec));
+        rxPacketsPerSec = Math.max(0, Math.round((rxPackets - prev.rxPackets) / elapsedSec));
+        txPacketsPerSec = Math.max(0, Math.round((txPackets - prev.txPackets) / elapsedSec));
+      }
+    }
+
+    if (!prev || tsMs > prev.tsMs || rxBytes < prev.rxBytes || txBytes < prev.txBytes) {
+      prevContainerNetSamples.set(containerId, {
+        tsMs,
+        rxBytes,
+        txBytes,
+        rxPackets,
+        txPackets,
+      });
+    }
+
+    return {
+      cpuPercent,
+      memoryPercent,
+      rxBytesPerSec,
+      txBytesPerSec,
+      rxPacketsPerSec,
+      txPacketsPerSec,
+    };
   } catch {
-    return { cpuPercent: 0, memoryPercent: 0 };
+    return ZERO_CONTAINER_STATS;
   }
 }
 
@@ -150,6 +278,7 @@ async function discoverDockerRuntime(
 
     if (!hostMatchesContainer) return null;
 
+    const dockerHostName = await fetchDockerHostName();
     const nowMs = Date.now();
     const nodes: INodeMetric[] = await Promise.all(
       jgContainers.map(async (c, idx) => {
@@ -161,10 +290,13 @@ async function discoverDockerRuntime(
           .find((ip) => ip.length > 0 && ip !== "0.0.0.0");
         const ipAddress = rawIp || "—";
         const isRunning = c.State === "running";
+        if (!isRunning) {
+          prevContainerNetSamples.delete(c.Id);
+        }
         const [stats, restarts] = await Promise.all([
           isRunning
             ? fetchDockerContainerStats(c.Id)
-            : Promise.resolve({ cpuPercent: 0, memoryPercent: 0 }),
+            : Promise.resolve(ZERO_CONTAINER_STATS),
           fetchDockerContainerRestartCount(c.Id),
         ]);
 
@@ -180,10 +312,15 @@ async function discoverDockerRuntime(
           (ipAddress !== "—" && ipAddress === clusterHost);
 
         const uptimeMs = c.Created ? nowMs - c.Created * 1000 : 0;
+        const containerHostName =
+          c.Labels?.["jasminegraph.host"] ||
+          c.Labels?.["com.docker.swarm.node.id"] ||
+          dockerHostName;
 
         return {
           nodeId: cleanName,
           role: isMaster ? "Master" : "Worker",
+          hostName: containerHostName,
           containerName: cleanName,
           network: networkName,
           ipAddress,
@@ -193,6 +330,10 @@ async function discoverDockerRuntime(
           uptime: isRunning ? formatDuration(uptimeMs) : "exited",
           restarts,
           age: formatDuration(uptimeMs),
+          rxBytesPerSec: stats.rxBytesPerSec,
+          txBytesPerSec: stats.txBytesPerSec,
+          rxPacketsPerSec: stats.rxPacketsPerSec,
+          txPacketsPerSec: stats.txPacketsPerSec,
         };
       })
     );
@@ -286,10 +427,15 @@ async function discoverKubernetesRuntime(): Promise<IRuntimeDiscoveryResult | nu
         phase !== "Running" ? "Down" : !ready || restarts > 2 ? "Degraded" : "Healthy";
 
       const rawPodIp = typeof p.status?.podIP === "string" ? p.status.podIP.trim() : "";
+      const k8sNodeHost =
+        (typeof p.spec?.nodeName === "string" && p.spec.nodeName.trim()) ||
+        (typeof p.status?.hostIP === "string" && p.status.hostIP.trim()) ||
+        "k8s-node";
 
       return {
         nodeId: podName,
         role: isMaster ? "Master" : "Worker",
+        hostName: k8sNodeHost,
         podName,
         namespace,
         ipAddress: rawPodIp && rawPodIp !== "0.0.0.0" ? rawPodIp : "—",

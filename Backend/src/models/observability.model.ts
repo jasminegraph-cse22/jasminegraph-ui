@@ -20,6 +20,7 @@ export type ClusterPlatformType = "Kubernetes" | "Docker";
 export interface INodeMetric {
   nodeId: string;
   role: NodeRole;
+  hostName?: string;
   podName?: string;
   namespace?: string;
   containerName?: string;
@@ -31,12 +32,20 @@ export interface INodeMetric {
   uptime: string;
   restarts?: number;
   age?: string;
+  rxBytesPerSec?: number;
+  txBytesPerSec?: number;
+  rxPacketsPerSec?: number;
+  txPacketsPerSec?: number;
 }
 
 export interface INetworkLinkMetric {
   id: string;
   source: string;
   target: string;
+  bytesPerSec: number;
+  bytesPerSecFormatted?: string;
+  rxBytesPerSec?: number;
+  txBytesPerSec?: number;
   packetsPerSec: number;
   packetsPerSecFormatted?: string;
   usedBandwidthMbps: number;

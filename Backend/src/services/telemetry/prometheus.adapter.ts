@@ -28,6 +28,13 @@ export interface IPrometheusNodeUsage {
   memoryPercent: number;
 }
 
+export interface IPrometheusNodeNetworkRate {
+  rxBytesPerSec: number;
+  txBytesPerSec: number;
+  rxPacketsPerSec: number;
+  txPacketsPerSec: number;
+}
+
 interface IPromQueryResponse {
   status: string;
   data?: {
@@ -60,9 +67,20 @@ function clampPercent(val: number): number {
 /**
  * Formats packets/sec for display (e.g. 1320 -> "1.3k pkt/s").
  */
-function formatPps(pps: number): string {
+export function formatPps(pps: number): string {
+  if (!Number.isFinite(pps) || pps <= 0) return "0 pkt/s";
   if (pps >= 1000) return `${(pps / 1000).toFixed(1)}k pkt/s`;
   return `${Math.round(pps)} pkt/s`;
+}
+
+/**
+ * Formats bytes/sec transfer rate for display (e.g. "24.5 MB/s", "312.0 KB/s").
+ */
+export function formatBytesPerSec(bps: number): string {
+  if (!Number.isFinite(bps) || bps <= 0) return "0 B/s";
+  if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
+  if (bps >= 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
+  return `${Math.round(bps)} B/s`;
 }
 
 /**
@@ -193,6 +211,75 @@ export async function fetchNodeUsageFromPrometheus(): Promise<
 }
 
 /**
+ * Fetches per-node network RX/TX byte and packet rates from Prometheus (cAdvisor)
+ * or Pushgateway when available.
+ */
+export async function fetchNodeNetworkRatesFromPrometheus(): Promise<
+  Record<string, IPrometheusNodeNetworkRate> | null
+> {
+  if (PROMETHEUS_URL) {
+    const [rxBytesData, txBytesData, rxPktsData, txPktsData] = await Promise.all([
+      promInstantQuery(
+        'sum by (pod, container, instance) (rate(container_network_receive_bytes_total{container=~".*jasminegraph.*",interface!="lo"}[1m]))'
+      ),
+      promInstantQuery(
+        'sum by (pod, container, instance) (rate(container_network_transmit_bytes_total{container=~".*jasminegraph.*",interface!="lo"}[1m]))'
+      ),
+      promInstantQuery(
+        'sum by (pod, container, instance) (rate(container_network_receive_packets_total{container=~".*jasminegraph.*",interface!="lo"}[1m]))'
+      ),
+      promInstantQuery(
+        'sum by (pod, container, instance) (rate(container_network_transmit_packets_total{container=~".*jasminegraph.*",interface!="lo"}[1m]))'
+      ),
+    ]);
+
+    if (rxBytesData || txBytesData || rxPktsData || txPktsData) {
+      const netMap: Record<string, IPrometheusNodeNetworkRate> = {};
+      const ensureEntry = (key: string): IPrometheusNodeNetworkRate => {
+        if (!netMap[key]) {
+          netMap[key] = {
+            rxBytesPerSec: 0,
+            txBytesPerSec: 0,
+            rxPacketsPerSec: 0,
+            txPacketsPerSec: 0,
+          };
+        }
+        return netMap[key];
+      };
+
+      for (const item of rxBytesData?.result || []) {
+        const key = item.metric.pod || item.metric.container || item.metric.instance;
+        if (key && item.value) {
+          ensureEntry(key).rxBytesPerSec = Math.max(0, Math.round(parseFloat(item.value[1]) || 0));
+        }
+      }
+      for (const item of txBytesData?.result || []) {
+        const key = item.metric.pod || item.metric.container || item.metric.instance;
+        if (key && item.value) {
+          ensureEntry(key).txBytesPerSec = Math.max(0, Math.round(parseFloat(item.value[1]) || 0));
+        }
+      }
+      for (const item of rxPktsData?.result || []) {
+        const key = item.metric.pod || item.metric.container || item.metric.instance;
+        if (key && item.value) {
+          ensureEntry(key).rxPacketsPerSec = Math.max(0, Math.round(parseFloat(item.value[1]) || 0));
+        }
+      }
+      for (const item of txPktsData?.result || []) {
+        const key = item.metric.pod || item.metric.container || item.metric.instance;
+        if (key && item.value) {
+          ensureEntry(key).txPacketsPerSec = Math.max(0, Math.round(parseFloat(item.value[1]) || 0));
+        }
+      }
+
+      if (Object.keys(netMap).length > 0) return netMap;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Fetches 30-minute aggregate CPU and memory history from Prometheus.
  * Returns null if Prometheus is not configured or has no data.
  */
@@ -227,34 +314,83 @@ export async function fetchAggregateMetricsFromPrometheus(): Promise<IAggregateR
 export async function fetchNetworkLinksFromPrometheus(): Promise<INetworkLinkMetric[] | null> {
   if (!PROMETHEUS_URL) return null;
 
-  const [ppsData, bwData] = await Promise.all([
+  const [ppsData, bwData, bpsData] = await Promise.all([
     promInstantQuery("jasminegraph_link_packets_per_sec"),
     promInstantQuery("jasminegraph_link_bandwidth_mbps"),
+    promInstantQuery("jasminegraph_link_bytes_per_sec"),
   ]);
 
-  if (!ppsData?.result?.length) return null;
+  if (!ppsData?.result?.length && !bwData?.result?.length && !bpsData?.result?.length) {
+    return null;
+  }
 
-  const bwByLink = new Map<string, number>();
+  interface IRawLinkEntry {
+    source: string;
+    target: string;
+    pps?: number;
+    mbps?: number;
+    bps?: number;
+  }
+
+  const linksByKey = new Map<string, IRawLinkEntry>();
+  const getOrCreate = (source: string, target: string): IRawLinkEntry => {
+    const key = `${source}->${target}`;
+    let existing = linksByKey.get(key);
+    if (!existing) {
+      existing = { source, target };
+      linksByKey.set(key, existing);
+    }
+    return existing;
+  };
+
+  for (const item of ppsData?.result || []) {
+    const source = item.metric.source || "master-0";
+    const target = item.metric.target || "worker-0";
+    if (item.value) getOrCreate(source, target).pps = parseFloat(item.value[1]) || 0;
+  }
   for (const item of bwData?.result || []) {
-    const key = `${item.metric.source}->${item.metric.target}`;
-    if (item.value) bwByLink.set(key, parseFloat(item.value[1]));
+    const source = item.metric.source || "master-0";
+    const target = item.metric.target || "worker-0";
+    if (item.value) getOrCreate(source, target).mbps = parseFloat(item.value[1]) || 0;
+  }
+  for (const item of bpsData?.result || []) {
+    const source = item.metric.source || "master-0";
+    const target = item.metric.target || "worker-0";
+    if (item.value) getOrCreate(source, target).bps = parseFloat(item.value[1]) || 0;
   }
 
   const capacityMbps = Number(process.env.CLUSTER_LINK_CAPACITY_MBPS || 1000);
-  return ppsData.result.map((item, idx) => {
-    const source = item.metric.source || "master-0";
-    const target = item.metric.target || `worker-${idx}`;
-    const pps = Math.round(parseFloat(item.value?.[1] || "0"));
-    const usedMbps = Math.round(bwByLink.get(`${source}->${target}`) ?? 0);
-    return {
-      id: `link-${source}-${target}`,
-      source,
-      target,
+  const results: INetworkLinkMetric[] = [];
+  linksByKey.forEach((entry) => {
+    const rawMbps =
+      entry.mbps !== undefined
+        ? Math.max(0, entry.mbps)
+        : entry.bps !== undefined
+        ? (Math.max(0, entry.bps) * 8) / 1_000_000
+        : 0;
+    const usedMbps = Number(rawMbps.toFixed(2));
+    const bytesPerSec =
+      entry.bps !== undefined
+        ? Math.max(0, Math.round(entry.bps))
+        : Math.max(0, Math.round((rawMbps * 1_000_000) / 8));
+    const pps = Math.max(0, Math.round(entry.pps ?? 0));
+    const rawUtil = capacityMbps > 0 ? (usedMbps / capacityMbps) * 100 : 0;
+    const utilizationPercent =
+      usedMbps <= 0 ? 0 : Math.min(100, Number(rawUtil.toFixed(1)));
+
+    results.push({
+      id: `link-${entry.source}-${entry.target}`,
+      source: entry.source,
+      target: entry.target,
+      bytesPerSec,
+      bytesPerSecFormatted: formatBytesPerSec(bytesPerSec),
       packetsPerSec: pps,
       packetsPerSecFormatted: formatPps(pps),
       usedBandwidthMbps: usedMbps,
       capacityBandwidthMbps: capacityMbps,
-      utilizationPercent: clampPercent((usedMbps / capacityMbps) * 100),
-    };
+      utilizationPercent,
+    });
   });
+
+  return results.length > 0 ? results : null;
 }
