@@ -154,6 +154,7 @@ kubectl apply -f "$SCRIPT_DIR/k8s/postgres-deployment.yaml" -f "$SCRIPT_DIR/k8s/
 kubectl rollout status deployment/jasminegraph-ui-postgres-deployment --timeout="${TIMEOUT_SECONDS}s"
 
 echo "Applying backend..."
+kubectl apply -f "$SCRIPT_DIR/k8s/backend-rbac.yaml"
 kubectl apply -f "$SCRIPT_DIR/k8s/backend-deployment.yaml" -f "$SCRIPT_DIR/k8s/backend-service.yaml"
 kubectl set image deployment/jasminegraph-ui-backend-deployment backend="$BACKEND_IMAGE"
 kubectl rollout status deployment/jasminegraph-ui-backend-deployment --timeout="${TIMEOUT_SECONDS}s"
