@@ -23,9 +23,13 @@ import {
 
 const DOCKER_SOCKET_PATH = process.env.DOCKER_SOCKET_PATH || "/var/run/docker.sock";
 const RUNTIME_TIMEOUT_MS = 2500;
+const K8S_SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount";
+const MASTER_FRONTEND_PORT = 7776;
+const RESTART_DEGRADED_THRESHOLD = 2;
+const CPU_DEGRADED_THRESHOLD = 85;
 
-// Supporting infra containers that should NOT be treated as JasmineGraph compute nodes
-const EXCLUDED_CONTAINER_PREFIXES = [
+// Supporting infra containers/pods that should NOT be treated as JasmineGraph compute nodes
+const EXCLUDED_NAME_PREFIXES = [
   "jasminegraph-ui-",
   "jasminegraph-grafana",
   "jasminegraph-loki",
@@ -35,6 +39,7 @@ const EXCLUDED_CONTAINER_PREFIXES = [
   "jasminegraph-pushgateway",
   "jasminegraph-ollama",
 ];
+const EXCLUDED_POD_KEYWORDS = ["-ui-", "pushgateway", "prometheus", "grafana", "loki", "alloy", "kafka"];
 
 export interface IRuntimeDiscoveryResult {
   platform: ClusterPlatformType;
@@ -43,10 +48,65 @@ export interface IRuntimeDiscoveryResult {
   deploymentSummary: IDeploymentSummary;
 }
 
+interface IDockerContainer {
+  Id: string;
+  Names?: string[];
+  Image?: string;
+  State?: string;
+  Created?: number;
+  Labels?: Record<string, string>;
+  Ports?: Array<{ PrivatePort?: number; PublicPort?: number }>;
+  NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> };
+}
+
+interface IDockerStats {
+  cpu_stats?: {
+    cpu_usage?: { total_usage?: number; percpu_usage?: number[] };
+    system_cpu_usage?: number;
+    online_cpus?: number;
+  };
+  precpu_stats?: { cpu_usage?: { total_usage?: number }; system_cpu_usage?: number };
+  memory_stats?: { usage?: number; limit?: number };
+}
+
+interface IDockerInspect {
+  RestartCount?: number;
+  State?: { StartedAt?: string };
+}
+
+interface IK8sPod {
+  metadata?: {
+    name?: string;
+    ownerReferences?: Array<{ kind?: string }>;
+  };
+  spec?: {
+    containers?: Array<{
+      image?: string;
+      resources?: { limits?: Record<string, string>; requests?: Record<string, string> };
+    }>;
+  };
+  status?: {
+    phase?: string;
+    podIP?: string;
+    startTime?: string;
+    containerStatuses?: Array<{ ready?: boolean; restartCount?: number }>;
+  };
+}
+
+interface IK8sPodMetrics {
+  metadata?: { name?: string };
+  containers?: Array<{ usage?: { cpu?: string; memory?: string } }>;
+}
+
+interface IDockerSample {
+  cpuPercent: number;
+  memoryPercent: number;
+}
+
 /**
  * Formats elapsed milliseconds into compact uptime/age string (e.g. "2d 4h", "3h 12m").
  */
-function formatDuration(ms: number): string {
+export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0m";
   const totalMin = Math.floor(ms / 60000);
   const days = Math.floor(totalMin / (60 * 24));
@@ -58,72 +118,111 @@ function formatDuration(ms: number): string {
 }
 
 /**
- * Fetches live CPU % and memory % for a single Docker container via Docker Engine stats API.
+ * Parses a Kubernetes CPU quantity ("250m", "1234567n", "2") into cores.
  */
-async function fetchDockerContainerStats(
-  containerId: string
-): Promise<{ cpuPercent: number; memoryPercent: number }> {
-  try {
-    const res = await axios.get(`http://localhost/containers/${containerId}/stats`, {
-      socketPath: DOCKER_SOCKET_PATH,
-      params: { stream: false },
-      timeout: RUNTIME_TIMEOUT_MS,
-    });
-    const stats = res.data;
-    const cpuDelta =
-      (stats?.cpu_stats?.cpu_usage?.total_usage || 0) -
-      (stats?.precpu_stats?.cpu_usage?.total_usage || 0);
-    const sysDelta =
-      (stats?.cpu_stats?.system_cpu_usage || 0) -
-      (stats?.precpu_stats?.system_cpu_usage || 0);
-    const numCpus =
-      stats?.cpu_stats?.online_cpus ||
-      stats?.cpu_stats?.cpu_usage?.percpu_usage?.length ||
-      1;
-    const cpuPercent =
-      sysDelta > 0 && cpuDelta > 0
-        ? Math.min(100, Math.round((cpuDelta / sysDelta) * numCpus * 100))
-        : 0;
+export function parseCpuCores(q?: string): number | null {
+  if (!q) return null;
+  const m = /^([0-9.]+)(n|u|m)?$/.exec(q.trim());
+  if (!m) return null;
+  const v = parseFloat(m[1]);
+  const scale = m[2] === "n" ? 1e-9 : m[2] === "u" ? 1e-6 : m[2] === "m" ? 1e-3 : 1;
+  return v * scale;
+}
 
-    const memUsage = stats?.memory_stats?.usage || 0;
-    const memLimit = stats?.memory_stats?.limit || 1;
-    const memoryPercent = Math.min(100, Math.round((memUsage / memLimit) * 100));
-    return { cpuPercent, memoryPercent };
+/**
+ * Parses a Kubernetes memory quantity ("128974848", "123Ki", "1Gi", "1G") into bytes.
+ */
+export function parseMemoryBytes(q?: string): number | null {
+  if (!q) return null;
+  const m = /^([0-9.]+)(Ki|Mi|Gi|Ti|k|M|G|T)?$/.exec(q.trim());
+  if (!m) return null;
+  const units: Record<string, number> = {
+    Ki: 1024,
+    Mi: 1024 ** 2,
+    Gi: 1024 ** 3,
+    Ti: 1024 ** 4,
+    k: 1e3,
+    M: 1e6,
+    G: 1e9,
+    T: 1e12,
+  };
+  return parseFloat(m[1]) * (m[2] ? units[m[2]] : 1);
+}
+
+function clampPercent(v: number): number {
+  return Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 0;
+}
+
+function dockerGet<T>(path: string, params?: Record<string, string | number>): Promise<T> {
+  return axios
+    .get<T>(`http://localhost${path}`, {
+      socketPath: DOCKER_SOCKET_PATH,
+      params,
+      timeout: RUNTIME_TIMEOUT_MS,
+    })
+    .then((res) => res.data);
+}
+
+/**
+ * Fetches live CPU % and memory % for one container (Docker Engine stats API).
+ */
+async function fetchDockerContainerStats(containerId: string): Promise<IDockerSample> {
+  const empty: IDockerSample = {
+    cpuPercent: 0,
+    memoryPercent: 0,
+  };
+  try {
+    const stats = await dockerGet<IDockerStats>(`/containers/${containerId}/stats`, {
+      stream: "false",
+    });
+    const cpuDelta =
+      (stats.cpu_stats?.cpu_usage?.total_usage || 0) -
+      (stats.precpu_stats?.cpu_usage?.total_usage || 0);
+    const sysDelta =
+      (stats.cpu_stats?.system_cpu_usage || 0) - (stats.precpu_stats?.system_cpu_usage || 0);
+    const numCpus =
+      stats.cpu_stats?.online_cpus || stats.cpu_stats?.cpu_usage?.percpu_usage?.length || 1;
+    const cpuPercent = sysDelta > 0 && cpuDelta > 0 ? clampPercent((cpuDelta / sysDelta) * numCpus * 100) : 0;
+    const memLimit = stats.memory_stats?.limit || 1;
+    return {
+      cpuPercent,
+      memoryPercent: clampPercent(((stats.memory_stats?.usage || 0) / memLimit) * 100),
+    };
   } catch {
-    return { cpuPercent: 0, memoryPercent: 0 };
+    return empty;
   }
+}
+
+/**
+ * Restart count and real start time for a container (not included in the list API).
+ */
+async function fetchDockerInspect(containerId: string): Promise<IDockerInspect> {
+  try {
+    return await dockerGet<IDockerInspect>(`/containers/${containerId}/json`);
+  } catch {
+    return {};
+  }
+}
+
+function isInfraContainer(name: string): boolean {
+  return EXCLUDED_NAME_PREFIXES.some((p) => name.startsWith(p));
 }
 
 /**
  * Discovers live JasmineGraph engine containers via the local Docker Engine Unix socket.
  */
-async function discoverDockerRuntime(
-  clusterHost: string
-): Promise<IRuntimeDiscoveryResult | null> {
+async function discoverDockerRuntime(clusterHost: string): Promise<IRuntimeDiscoveryResult | null> {
   if (!fs.existsSync(DOCKER_SOCKET_PATH)) return null;
 
   try {
-    const res = await axios.get("http://localhost/containers/json", {
-      socketPath: DOCKER_SOCKET_PATH,
-      params: { all: 1 },
-      timeout: RUNTIME_TIMEOUT_MS,
-    });
-    const containers: any[] = Array.isArray(res.data) ? res.data : [];
-
-    // Filter to actual JasmineGraph engine containers (master & workers)
-    const jgContainers = containers.filter((c) => {
+    const containers = await dockerGet<IDockerContainer[]>("/containers/json", { all: 1 });
+    const jgContainers = (Array.isArray(containers) ? containers : []).filter((c) => {
       const name = (c.Names?.[0] || "").replace(/^\//, "").toLowerCase();
       const image = (c.Image || "").toLowerCase();
-      if (EXCLUDED_CONTAINER_PREFIXES.some((p) => name.startsWith(p))) {
-        return false;
-      }
-      return image === "jasminegraph" || image.startsWith("jasminegraph:");
+      return !isInfraContainer(name) && (image === "jasminegraph" || image.startsWith("jasminegraph:"));
     });
-
     if (jgContainers.length === 0) return null;
 
-    // The registered host may be the server's public address or a published port,
-    // so don't require it to match a container IP.
     const nowMs = Date.now();
     const nodes: INodeMetric[] = await Promise.all(
       jgContainers.map(async (c, idx) => {
@@ -132,22 +231,29 @@ async function discoverDockerRuntime(
         const networkName = Object.keys(networks)[0] || "jasminenet";
         const ipAddress = networks[networkName]?.IPAddress || "0.0.0.0";
         const isRunning = c.State === "running";
-        const stats = isRunning
-          ? await fetchDockerContainerStats(c.Id)
-          : { cpuPercent: 0, memoryPercent: 0 };
+        const [stats, inspect] = await Promise.all([
+          isRunning ? fetchDockerContainerStats(c.Id) : Promise.resolve(null),
+          fetchDockerInspect(c.Id),
+        ]);
+        const restarts = inspect.RestartCount ?? 0;
+        const cpuPercent = stats?.cpuPercent ?? 0;
 
         const status: NodeHealthStatus = !isRunning
           ? "Down"
-          : stats.cpuPercent >= 85
+          : cpuPercent >= CPU_DEGRADED_THRESHOLD || restarts > RESTART_DEGRADED_THRESHOLD
           ? "Degraded"
           : "Healthy";
 
+        // The master is the only engine container exposing the UI frontend port (7776)
         const isMaster =
-          cleanName.includes("master") ||
-          cleanName.includes("jasminegraph-jasminegraph") ||
+          c.Ports?.some((p) => p.PrivatePort === MASTER_FRONTEND_PORT) ||
+          cleanName.toLowerCase().includes("master") ||
+          cleanName.toLowerCase().includes("jasminegraph-jasminegraph") ||
           ipAddress === clusterHost;
 
-        const uptimeMs = c.Created ? nowMs - c.Created * 1000 : 0;
+        const startMs = inspect.State?.StartedAt ? Date.parse(inspect.State.StartedAt) : NaN;
+        const uptimeMs = Number.isFinite(startMs) && startMs > 0 ? nowMs - startMs : c.Created ? nowMs - c.Created * 1000 : 0;
+        const age = formatDuration(c.Created ? nowMs - c.Created * 1000 : uptimeMs);
 
         return {
           nodeId: cleanName,
@@ -156,31 +262,22 @@ async function discoverDockerRuntime(
           network: networkName,
           ipAddress,
           status,
-          cpuPercent: stats.cpuPercent,
-          memoryPercent: stats.memoryPercent,
-          uptime: isRunning ? formatDuration(uptimeMs) : "exited",
-          restarts: 0,
-          age: formatDuration(uptimeMs),
-        };
+          cpuPercent,
+          memoryPercent: stats?.memoryPercent ?? 0,
+          uptime: isRunning ? formatDuration(uptimeMs) : "—",
+          restarts,
+          age,
+        } as INodeMetric;
       })
     );
 
     const masterNodes = nodes.filter((n) => n.role === "Master");
     const workerNodes = nodes.filter((n) => n.role === "Worker");
-    // Ensure at least one master node if none matched the master heuristic
-    if (masterNodes.length === 0 && workerNodes.length > 0) {
-      const promoted = workerNodes.shift()!;
-      promoted.role = "Master";
-      masterNodes.push(promoted);
-    }
 
     const runningCount = nodes.filter((n) => n.status !== "Down").length;
     const exitedCount = nodes.length - runningCount;
-    const firstContainer = jgContainers[0];
-    const dockerNetwork =
-      Object.keys(firstContainer.NetworkSettings?.Networks || {})[0] || "jasminenet";
-    const composeProject =
-      firstContainer.Labels?.["com.docker.compose.project"] || "jasminegraph";
+    const first = jgContainers[0];
+    const imageTag = first.Image || "jasminegraph:latest";
 
     return {
       platform: "Docker",
@@ -188,21 +285,77 @@ async function discoverDockerRuntime(
       workerNodes,
       deploymentSummary: {
         platform: "Docker",
-        dockerNetwork,
+        dockerNetwork: Object.keys(first.NetworkSettings?.Networks || {})[0] || "jasminenet",
         dockerNetworkType: "bridge network",
-        composeProject,
+        composeProject: first.Labels?.["com.docker.compose.project"] || "jasminegraph",
         composeContainersSummary: `${masterNodes.length} master + ${workerNodes.length} worker containers`,
-        imageTag: firstContainer.Image || "jasminegraph:latest",
+        imageTag,
         imageSource: "local Docker daemon",
         unitsReadyText: `${runningCount} / ${nodes.length}`,
-        unitsSubText:
-          exitedCount > 0 ? `${exitedCount} exited (see below)` : "all containers healthy",
+        unitsSubText: exitedCount > 0 ? `${exitedCount} exited (see below)` : "all containers up",
       },
     };
-  } catch (err: any) {
-    console.warn(`[RuntimeAdapter] Docker discovery unavailable: ${err?.message || err}`);
+  } catch (err) {
+    console.warn(`[RuntimeAdapter] Docker discovery unavailable: ${err instanceof Error ? err.message : err}`);
     return null;
   }
+}
+
+function resolveK8sNamespace(): string {
+  if (process.env.KUBERNETES_NAMESPACE) return process.env.KUBERNETES_NAMESPACE;
+  const nsFile = `${K8S_SA_DIR}/namespace`;
+  try {
+    if (fs.existsSync(nsFile)) return fs.readFileSync(nsFile, "utf8").trim() || "default";
+  } catch {
+    /* fall through */
+  }
+  return "default";
+}
+
+/**
+ * CPU/memory % per pod from metrics-server, relative to the pod's limits (or requests).
+ * Returns an empty map when metrics-server is unavailable; callers fall back to Prometheus.
+ */
+async function fetchK8sPodUsage(
+  base: string,
+  namespace: string,
+  headers: Record<string, string>,
+  httpsAgent: https.Agent,
+  pods: IK8sPod[]
+): Promise<Map<string, { cpuPercent: number; memoryPercent: number }>> {
+  const usage = new Map<string, { cpuPercent: number; memoryPercent: number }>();
+  try {
+    const res = await axios.get<{ items?: IK8sPodMetrics[] }>(
+      `${base}/apis/metrics.k8s.io/v1beta1/namespaces/${namespace}/pods`,
+      { headers, httpsAgent, timeout: RUNTIME_TIMEOUT_MS }
+    );
+    for (const m of res.data?.items || []) {
+      const name = m.metadata?.name;
+      const pod = pods.find((p) => p.metadata?.name === name);
+      if (!name || !pod) continue;
+      const cpuUsed = (m.containers || []).reduce((s, c) => s + (parseCpuCores(c.usage?.cpu) || 0), 0);
+      const memUsed = (m.containers || []).reduce((s, c) => s + (parseMemoryBytes(c.usage?.memory) || 0), 0);
+      const res0 = pod.spec?.containers?.[0]?.resources;
+      const cpuCap = parseCpuCores(res0?.limits?.cpu) || parseCpuCores(res0?.requests?.cpu);
+      const memCap = parseMemoryBytes(res0?.limits?.memory) || parseMemoryBytes(res0?.requests?.memory);
+      usage.set(name, {
+        cpuPercent: cpuCap ? clampPercent((cpuUsed / cpuCap) * 100) : 0,
+        memoryPercent: memCap ? clampPercent((memUsed / memCap) * 100) : 0,
+      });
+    }
+  } catch {
+    /* metrics-server not installed or not permitted */
+  }
+  return usage;
+}
+
+/**
+ * Maps a pod's owner reference to the workload kind (Pod -> ReplicaSet means Deployment).
+ */
+function resolveWorkloadKind(pods: IK8sPod[]): string {
+  const owner = pods.map((p) => p.metadata?.ownerReferences?.[0]?.kind).find(Boolean);
+  if (!owner) return "Pod";
+  return owner === "ReplicaSet" ? "Deployment" : owner;
 }
 
 /**
@@ -211,69 +364,67 @@ async function discoverDockerRuntime(
 async function discoverKubernetesRuntime(): Promise<IRuntimeDiscoveryResult | null> {
   const k8sHost = process.env.KUBERNETES_SERVICE_HOST;
   const k8sPort = process.env.KUBERNETES_SERVICE_PORT || "443";
-  const tokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token";
+  const tokenPath = `${K8S_SA_DIR}/token`;
   if (!k8sHost || !fs.existsSync(tokenPath)) return null;
 
   try {
     const token = fs.readFileSync(tokenPath, "utf8").trim();
-    const namespace = process.env.KUBERNETES_NAMESPACE || "jasminegraph";
-    const caPath = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
+    const namespace = resolveK8sNamespace();
+    const caPath = `${K8S_SA_DIR}/ca.crt`;
     const httpsAgent = new https.Agent({
       ca: fs.existsSync(caPath) ? fs.readFileSync(caPath) : undefined,
       rejectUnauthorized: fs.existsSync(caPath),
     });
+    const base = `https://${k8sHost}:${k8sPort}`;
+    const headers = { Authorization: `Bearer ${token}` };
 
-    const res = await axios.get(
-      `https://${k8sHost}:${k8sPort}/api/v1/namespaces/${namespace}/pods`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        httpsAgent,
-        timeout: RUNTIME_TIMEOUT_MS,
-      }
-    );
-
-    const pods: any[] = (res.data?.items || []).filter((p: any) => {
-      const name = (p.metadata?.name || "").toLowerCase();
-      return name.includes("jasminegraph") && !name.includes("jasminegraph-ui");
+    const res = await axios.get<{ items?: IK8sPod[] }>(`${base}/api/v1/namespaces/${namespace}/pods`, {
+      headers,
+      httpsAgent,
+      timeout: RUNTIME_TIMEOUT_MS,
     });
 
+    const pods = (res.data?.items || []).filter((p) => {
+      const name = (p.metadata?.name || "").toLowerCase();
+      return name.includes("jasminegraph") && !EXCLUDED_POD_KEYWORDS.some((k) => name.includes(k));
+    });
     if (pods.length === 0) return null;
 
+    const usage = await fetchK8sPodUsage(base, namespace, headers, httpsAgent, pods);
     const nowMs = Date.now();
-    const nodes: INodeMetric[] = pods.map((p: any) => {
-      const podName: string = p.metadata?.name || "jasminegraph-pod";
-      const phase: string = p.status?.phase || "Unknown";
-      const containerStatus = p.status?.containerStatuses?.[0];
-      const ready = Boolean(containerStatus?.ready);
-      const restarts = containerStatus?.restartCount || 0;
+    const nodes: INodeMetric[] = pods.map((p) => {
+      const podName = p.metadata?.name || "jasminegraph-pod";
+      const phase = p.status?.phase || "Unknown";
+      const cs = p.status?.containerStatuses?.[0];
+      const restarts = cs?.restartCount || 0;
       const startMs = p.status?.startTime ? Date.parse(p.status.startTime) : nowMs;
       const age = formatDuration(nowMs - startMs);
-      const isMaster = podName.toLowerCase().includes("master");
-
+      const live = usage.get(podName);
       const status: NodeHealthStatus =
-        phase !== "Running" ? "Down" : !ready || restarts > 2 ? "Degraded" : "Healthy";
-
+        phase !== "Running"
+          ? "Down"
+          : !cs?.ready || restarts > RESTART_DEGRADED_THRESHOLD || (live?.cpuPercent ?? 0) >= CPU_DEGRADED_THRESHOLD
+          ? "Degraded"
+          : "Healthy";
       return {
         nodeId: podName,
-        role: isMaster ? "Master" : "Worker",
+        role: podName.toLowerCase().includes("master") ? "Master" : "Worker",
         podName,
         namespace,
         ipAddress: p.status?.podIP || "0.0.0.0",
         status,
-        cpuPercent: 0,
-        memoryPercent: 0,
-        uptime: age,
+        cpuPercent: live?.cpuPercent ?? 0,
+        memoryPercent: live?.memoryPercent ?? 0,
+        uptime: phase === "Running" ? age : "—",
         restarts,
         age,
-      };
+      } as INodeMetric;
     });
 
     const masterNodes = nodes.filter((n) => n.role === "Master");
     const workerNodes = nodes.filter((n) => n.role === "Worker");
     const readyCount = nodes.filter((n) => n.status === "Healthy").length;
     const totalRestarts = nodes.reduce((sum, n) => sum + (n.restarts || 0), 0);
-    const imageTag =
-      pods[0]?.spec?.containers?.[0]?.image || "jasminegraph:latest";
 
     return {
       platform: "Kubernetes",
@@ -283,23 +434,23 @@ async function discoverKubernetesRuntime(): Promise<IRuntimeDiscoveryResult | nu
         platform: "Kubernetes",
         namespace,
         namespaceDescription: "active Kubernetes namespace",
-        workloadKind: "StatefulSet",
+        workloadKind: resolveWorkloadKind(pods),
         workloadReplicasSummary: `${masterNodes.length} master + ${workerNodes.length} worker replicas`,
-        imageTag,
+        imageTag: pods[0]?.spec?.containers?.[0]?.image || "jasminegraph:latest",
         imageSource: "Kubernetes cluster",
         unitsReadyText: `${readyCount} / ${nodes.length}`,
         unitsSubText: `${totalRestarts} restarts`,
       },
     };
-  } catch (err: any) {
-    console.warn(`[RuntimeAdapter] Kubernetes discovery unavailable: ${err?.message || err}`);
+  } catch (err) {
+    console.warn(`[RuntimeAdapter] Kubernetes discovery unavailable: ${err instanceof Error ? err.message : err}`);
     return null;
   }
 }
 
 /**
- * Discovers live runtime nodes & deployment metadata from Kubernetes or Docker.
- * Returns null if neither orchestrator reports matching JasmineGraph compute units.
+ * Discovers live runtime nodes & deployment metadata from Kubernetes (when the backend runs
+ * in-cluster) or Docker. Returns null if neither reports matching JasmineGraph compute units.
  */
 export async function discoverClusterRuntime(
   clusterHost: string

@@ -15,7 +15,6 @@ import { getClusterByIdRepo, Cluster } from "../repository/cluster.repository";
 import {
   IClusterObservabilityData,
   INodeMetric,
-  INetworkLinkMetric,
   IDeploymentResponseData,
   IDeploymentSummary,
   IAggregateResourceMetrics,
@@ -27,7 +26,6 @@ import { discoverClusterRuntime } from "./telemetry/runtime.adapter";
 import {
   fetchNodeUsageFromPrometheus,
   fetchAggregateMetricsFromPrometheus,
-  fetchNetworkLinksFromPrometheus,
   IPrometheusNodeUsage,
 } from "./telemetry/prometheus.adapter";
 import { fetchLokiLogs } from "./telemetry/loki.adapter";
@@ -105,9 +103,10 @@ function mergePrometheusUsage(
       ...node,
       cpuPercent: live.cpuPercent,
       memoryPercent: live.memoryPercent,
+      // Never downgrade a runtime-derived Down/Degraded (restarts, not-ready) to Healthy
       status:
-        node.status === "Down"
-          ? "Down"
+        node.status === "Down" || node.status === "Degraded"
+          ? node.status
           : live.cpuPercent >= 85
           ? "Degraded"
           : "Healthy",
@@ -116,7 +115,7 @@ function mergePrometheusUsage(
 }
 
 /**
- * Service API: Returns full cluster overview for Page 1 (Cluster Details).
+ * Service API: Returns full cluster overview for the Cluster Details tab.
  */
 export async function getClusterOverviewService(
   clusterId: number
@@ -124,17 +123,15 @@ export async function getClusterOverviewService(
   const cluster = await getClusterByIdRepo(clusterId);
   if (!cluster) return null;
 
-  const [runtime, promUsage, promLinks, promAggregate] = await Promise.all([
+  const [runtime, promUsage, promAggregate] = await Promise.all([
     discoverClusterRuntime(cluster.host),
     fetchNodeUsageFromPrometheus(),
-    fetchNetworkLinksFromPrometheus(),
     fetchAggregateMetricsFromPrometheus(),
   ]);
 
   const platform = runtime?.platform ?? detectPlatform(cluster);
   const masterNodes = mergePrometheusUsage(runtime?.masterNodes ?? [], promUsage);
   const workerNodes = mergePrometheusUsage(runtime?.workerNodes ?? [], promUsage);
-  const networkLinks = promLinks ?? [];
   const deploymentSummary =
     runtime?.deploymentSummary ?? buildEmptyDeploymentSummary(platform);
   const aggregateMetrics = promAggregate ?? EMPTY_AGGREGATE_METRICS;
@@ -150,14 +147,13 @@ export async function getClusterOverviewService(
     partitionCount: 0,
     masterNodes,
     workerNodes,
-    networkLinks,
     deploymentSummary,
     aggregateMetrics,
   };
 }
 
 /**
- * Service API: Returns compute node metrics for Page 2 (Instance Node Details).
+ * Service API: Returns compute node metrics for the Instance tab.
  */
 export async function getNodeMetricsService(
   clusterId: number
@@ -177,20 +173,7 @@ export async function getNodeMetricsService(
 }
 
 /**
- * Service API: Returns network topology links for Page 3 (Network Connectivity).
- */
-export async function getNetworkTopologyService(
-  clusterId: number
-): Promise<INetworkLinkMetric[] | null> {
-  const cluster = await getClusterByIdRepo(clusterId);
-  if (!cluster) return null;
-
-  const promLinks = await fetchNetworkLinksFromPrometheus();
-  return promLinks ?? [];
-}
-
-/**
- * Service API: Returns deployment information for Page 4 & 5 (Deployment).
+ * Service API: Returns deployment information for the Deployment tab.
  */
 export async function getDeploymentMetricsService(
   clusterId: number

@@ -14,7 +14,6 @@
 import axios from "axios";
 import {
   IAggregateResourceMetrics,
-  INetworkLinkMetric,
   ITimeSeriesPoint,
 } from "../../models/observability.model";
 
@@ -55,14 +54,6 @@ function formatRelativeLabel(unixSec: number, nowSec: number): string {
 function clampPercent(val: number): number {
   if (!Number.isFinite(val)) return 0;
   return Math.max(0, Math.min(100, Math.round(val)));
-}
-
-/**
- * Formats packets/sec for display (e.g. 1320 -> "1.3k pkt/s").
- */
-function formatPps(pps: number): string {
-  if (pps >= 1000) return `${(pps / 1000).toFixed(1)}k pkt/s`;
-  return `${Math.round(pps)} pkt/s`;
 }
 
 /**
@@ -166,7 +157,10 @@ export async function fetchNodeUsageFromPrometheus(): Promise<
     if (cpuData || memData) {
       const usageMap: Record<string, IPrometheusNodeUsage> = {};
       const setUsage = (job: string, patch: Partial<IPrometheusNodeUsage>) => {
-        const usage = { cpuPercent: 0, memoryPercent: 0, ...usageMap[job], ...patch };
+        const usage: IPrometheusNodeUsage = {
+          ...(usageMap[job] ?? { cpuPercent: 0, memoryPercent: 0 }),
+          ...patch,
+        };
         usageMap[job] = usage;
         usageMap[job.split(":")[0]] = usage;
       };
@@ -207,43 +201,4 @@ export async function fetchAggregateMetricsFromPrometheus(): Promise<IAggregateR
     memoryCurrent: safeMem[safeMem.length - 1]?.value ?? 0,
     memoryHistory: safeMem,
   };
-}
-
-/**
- * Fetches inter-node network traffic links from Prometheus (if custom JasmineGraph
- * link metrics are exported). Returns null when unavailable.
- */
-export async function fetchNetworkLinksFromPrometheus(): Promise<INetworkLinkMetric[] | null> {
-  if (!PROMETHEUS_URL) return null;
-
-  const [ppsData, bwData] = await Promise.all([
-    promInstantQuery("jasminegraph_link_packets_per_sec"),
-    promInstantQuery("jasminegraph_link_bandwidth_mbps"),
-  ]);
-
-  if (!ppsData?.result?.length) return null;
-
-  const bwByLink = new Map<string, number>();
-  for (const item of bwData?.result || []) {
-    const key = `${item.metric.source}->${item.metric.target}`;
-    if (item.value) bwByLink.set(key, parseFloat(item.value[1]));
-  }
-
-  const capacityMbps = Number(process.env.CLUSTER_LINK_CAPACITY_MBPS || 1000);
-  return ppsData.result.map((item, idx) => {
-    const source = item.metric.source || "master-0";
-    const target = item.metric.target || `worker-${idx}`;
-    const pps = Math.round(parseFloat(item.value?.[1] || "0"));
-    const usedMbps = Math.round(bwByLink.get(`${source}->${target}`) ?? 0);
-    return {
-      id: `link-${source}-${target}`,
-      source,
-      target,
-      packetsPerSec: pps,
-      packetsPerSecFormatted: formatPps(pps),
-      usedBandwidthMbps: usedMbps,
-      capacityBandwidthMbps: capacityMbps,
-      utilizationPercent: clampPercent((usedMbps / capacityMbps) * 100),
-    };
-  });
 }

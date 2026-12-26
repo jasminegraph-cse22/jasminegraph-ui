@@ -16,11 +16,11 @@ import { HTTP } from "../constants/constants";
 import {
   getClusterOverviewService,
   getNodeMetricsService,
-  getNetworkTopologyService,
   getDeploymentMetricsService,
   getClusterLogsService,
 } from "../services/observability.service";
 import { IClusterLogsFilter } from "../models/observability.model";
+import { getClusterByIdRepo } from "../repository/cluster.repository";
 
 /**
  * Helper to parse and validate cluster ID from request params.
@@ -36,6 +36,28 @@ function parseClusterId(req: Request, res: Response): number | null {
 }
 
 /**
+ * Ensures the authenticated user owns or is a member of the cluster (same rule as /clusters/myClusters).
+ * Sends 401/403/404 and returns false when access is not allowed.
+ */
+async function authorizeClusterAccess(req: Request, res: Response, clusterId: number): Promise<boolean> {
+  const userId = (req as Request & { auth?: { sub?: string } }).auth?.sub;
+  if (!userId) {
+    res.status(HTTP[401]).json({ message: "Unauthorized: User ID not found in token" });
+    return false;
+  }
+  const cluster = await getClusterByIdRepo(clusterId);
+  if (!cluster) {
+    res.status(HTTP[404]).json({ message: `Cluster with ID ${clusterId} not found.` });
+    return false;
+  }
+  if (cluster.cluster_owner !== userId && !(cluster.user_ids || []).includes(userId)) {
+    res.status(403).json({ message: "Forbidden: you do not have access to this cluster." });
+    return false;
+  }
+  return true;
+}
+
+/**
  * Controller: GET /clusters/:id/observability
  * Returns complete cluster observability overview (Page 1: Cluster Details).
  */
@@ -44,6 +66,7 @@ export const getClusterOverview = async (req: Request, res: Response): Promise<R
   if (clusterId === null) return res;
 
   try {
+    if (!(await authorizeClusterAccess(req, res, clusterId))) return res;
     const data = await getClusterOverviewService(clusterId);
     if (!data) {
       return res.status(HTTP[404]).json({ message: `Cluster with ID ${clusterId} not found.` });
@@ -60,13 +83,14 @@ export const getClusterOverview = async (req: Request, res: Response): Promise<R
 
 /**
  * Controller: GET /clusters/:id/observability/nodes
- * Returns compute unit nodes metrics (Page 2: Instance Node Details).
+ * Returns compute unit nodes metrics (Instance: Node Details).
  */
 export const getClusterNodes = async (req: Request, res: Response): Promise<Response> => {
   const clusterId = parseClusterId(req, res);
   if (clusterId === null) return res;
 
   try {
+    if (!(await authorizeClusterAccess(req, res, clusterId))) return res;
     const nodes = await getNodeMetricsService(clusterId);
     if (!nodes) {
       return res.status(HTTP[404]).json({ message: `Cluster with ID ${clusterId} not found.` });
@@ -82,29 +106,6 @@ export const getClusterNodes = async (req: Request, res: Response): Promise<Resp
 };
 
 /**
- * Controller: GET /clusters/:id/observability/network
- * Returns network connectivity & link metrics (Page 3: Instance Network Connectivity).
- */
-export const getClusterNetwork = async (req: Request, res: Response): Promise<Response> => {
-  const clusterId = parseClusterId(req, res);
-  if (clusterId === null) return res;
-
-  try {
-    const links = await getNetworkTopologyService(clusterId);
-    if (!links) {
-      return res.status(HTTP[404]).json({ message: `Cluster with ID ${clusterId} not found.` });
-    }
-    return res.status(HTTP[200]).json({ data: { clusterId, links } });
-  } catch (err) {
-    console.error(`[getClusterNetwork] Error for cluster ${clusterId}:`, err);
-    return res.status(HTTP[500]).json({
-      message: "Internal Server Error: Unable to fetch network topology.",
-      error: err instanceof Error ? err.message : "Unknown error",
-    });
-  }
-};
-
-/**
  * Controller: GET /clusters/:id/observability/deployment
  * Returns deployment workload summary & aggregate 30-min metrics (Page 4 & 5: Deployment).
  */
@@ -113,6 +114,7 @@ export const getClusterDeployment = async (req: Request, res: Response): Promise
   if (clusterId === null) return res;
 
   try {
+    if (!(await authorizeClusterAccess(req, res, clusterId))) return res;
     const deployment = await getDeploymentMetricsService(clusterId);
     if (!deployment) {
       return res.status(HTTP[404]).json({ message: `Cluster with ID ${clusterId} not found.` });
@@ -143,6 +145,7 @@ export const getClusterLogs = async (req: Request, res: Response): Promise<Respo
   };
 
   try {
+    if (!(await authorizeClusterAccess(req, res, clusterId))) return res;
     const logs = await getClusterLogsService(clusterId, filters);
     if (!logs) {
       return res.status(HTTP[404]).json({ message: `Cluster with ID ${clusterId} not found.` });

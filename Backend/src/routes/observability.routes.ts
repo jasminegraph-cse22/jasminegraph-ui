@@ -15,7 +15,6 @@ import { Router } from "express";
 import {
   getClusterOverview,
   getClusterNodes,
-  getClusterNetwork,
   getClusterDeployment,
   getClusterLogs,
 } from "../controllers/observability.controller";
@@ -29,7 +28,6 @@ const observabilityRoute = (): Router => {
 
   router.get("/", getClusterOverview);
   router.get("/nodes", getClusterNodes);
-  router.get("/network", getClusterNetwork);
   router.get("/deployment", getClusterDeployment);
   router.get("/logs", getClusterLogs);
 
