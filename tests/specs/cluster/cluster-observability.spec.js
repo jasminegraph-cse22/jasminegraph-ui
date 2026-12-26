@@ -62,15 +62,9 @@ test.describe('Cluster Observability E2E Verification', () => {
     expect(instanceResponse.status()).toBe(200);
 
     await expect(page.getByRole('heading', { name: 'Node Details' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Node Details' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Network Connectivity' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Network Connectivity' })).toHaveCount(0);
 
-    // 3. Instance -> Network Connectivity sub-tab
-    await page.getByRole('button', { name: 'Network Connectivity' }).click();
-    await expect(page.locator('svg').first()).toBeVisible();
-    await expect(page.locator('.ant-table').first()).toBeVisible();
-
-    // 4. Deployment (/clusters/:id/deployment)
+    // 3. Deployment (/clusters/:id/deployment)
     const deploymentResponsePromise = page.waitForResponse(
       (res) =>
         res.url().endsWith(`/backend/clusters/${clusterId}/observability`) &&
@@ -87,7 +81,7 @@ test.describe('Cluster Observability E2E Verification', () => {
     await expect(page.getByRole('heading', { name: /^(Pods|Containers)$/ })).toBeVisible();
     await expect(page.locator('.ant-table').first()).toBeVisible();
 
-    // 5. Cluster Logs (/clusters/:id/logs)
+    // 4. Cluster Logs (/clusters/:id/logs)
     const logsResponsePromise = page.waitForResponse(
       (res) =>
         res.url().includes(`/backend/clusters/${clusterId}/observability/logs`) &&

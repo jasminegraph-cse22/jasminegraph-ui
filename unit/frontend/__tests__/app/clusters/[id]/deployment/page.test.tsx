@@ -13,12 +13,50 @@ limitations under the License.
 
 import React from "react";
 import { render, screen } from "@testing-library/react";
-import Deployment from "@/app/clusters/[id]/deployment/page";
+import Page from "@/app/clusters/[id]/deployment/page";
+import useClusterObservability from "@/hooks/useClusterObservability";
+import { IClusterObservabilityData } from "@/types/observability-types";
 
-describe("Deployment Page", () => {
-  it("renders deployment page", () => {
-    render(<Deployment />);
+jest.mock("@/hooks/useClusterObservability");
+jest.mock("@/services/cluster-service", () => ({ getCluster: jest.fn() }));
+jest.mock("@/hooks/useAccessToken", () => ({
+  __esModule: true,
+  default: () => ({ getSrvAccessToken: () => null }),
+}));
+jest.mock("@/redux/hook", () => ({
+  useAppSelector: () => ({ selectedCluster: null }),
+  useAppDispatch: () => jest.fn(),
+}));
+jest.mock("react-redux", () => ({ useDispatch: () => jest.fn() }));
 
-    expect(screen.getByText("Deployment")).toBeInTheDocument();
+const node = (over: object) => ({
+  nodeId: "n", role: "Worker", ipAddress: "10.0.0.1", status: "Healthy",
+  cpuPercent: 10, memoryPercent: 20, uptime: "1h", ...over,
+});
+
+const dockerData = {
+  clusterId: 1, clusterName: "staging", description: "d", host: "h", version: "v1",
+  platform: "Docker", workerCount: 1, partitionCount: 2,
+  masterNodes: [node({ nodeId: "jg-master", role: "Master", containerName: "jg-master", network: "jasminenet" })],
+  workerNodes: [node({ nodeId: "jg-worker-0", containerName: "jg-worker-0", network: "jasminenet", status: "Down" })],
+  deploymentSummary: { platform: "Docker", dockerNetwork: "jasminenet", composeProject: "jasminegraph",
+    imageTag: "jasminegraph:2.4.1", imageSource: "local", unitsReadyText: "1 / 2", unitsSubText: "1 exited" },
+  aggregateMetrics: { cpuCurrent: 1, cpuHistory: [], memoryCurrent: 2, memoryHistory: [] },
+} as unknown as IClusterObservabilityData;
+
+describe("Deployment page", () => {
+  beforeEach(() => {
+    (useClusterObservability as jest.Mock).mockReturnValue({ overview: dockerData, status: "ready", lastUpdated: 1 });
+  });
+
+  it("renders Docker network", () => {
+    render(<Page params={{ id: "1" }} />);
+    expect(screen.getByText("Docker network")).toBeInTheDocument();
+  });
+
+  it("shows an unavailable banner when no data could be loaded", () => {
+    (useClusterObservability as jest.Mock).mockReturnValue({ overview: null, status: "error", lastUpdated: null });
+    render(<Page params={{ id: "1" }} />);
+    expect(screen.getByText(/currently unavailable/i)).toBeInTheDocument();
   });
 });

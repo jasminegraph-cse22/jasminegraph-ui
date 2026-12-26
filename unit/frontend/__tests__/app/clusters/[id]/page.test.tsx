@@ -12,111 +12,51 @@ limitations under the License.
  */
 
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
-import ClusterDetails from "@/app/clusters/[id]/page";
-import { getCluster, getClusterProperties } from "@/services/cluster-service";
-import { useAppSelector } from "@/redux/hook";
+import { render, screen } from "@testing-library/react";
+import Page from "@/app/clusters/[id]/page";
+import useClusterObservability from "@/hooks/useClusterObservability";
+import { IClusterObservabilityData } from "@/types/observability-types";
 
-jest.mock("react-redux", () => ({
-  useDispatch: () => jest.fn(),
-}), { virtual: true });
-
-jest.mock("@/redux/hook", () => ({
-  useAppSelector: jest.fn(),
-}));
-
-jest.mock("@/services/cluster-service", () => ({
-  getCluster: jest.fn(),
-  getClusterProperties: jest.fn(),
-}));
-
+jest.mock("@/hooks/useClusterObservability");
+jest.mock("@/services/cluster-service", () => ({ getCluster: jest.fn() }));
 jest.mock("@/hooks/useAccessToken", () => ({
   __esModule: true,
-  default: () => ({
-    getSrvAccessToken: () => "token",
-  }),
+  default: () => ({ getSrvAccessToken: () => null }),
 }));
+jest.mock("@/redux/hook", () => ({
+  useAppSelector: () => ({ selectedCluster: null }),
+  useAppDispatch: () => jest.fn(),
+}));
+jest.mock("react-redux", () => ({ useDispatch: () => jest.fn() }));
 
-jest.mock("antd", () => {
-  return {
-    Descriptions: ({ title, items }: any) => (
-      <div>
-        <div>{title}</div>
-        {items?.map((item: any) => (
-          <div key={item.key}>
-            <span>{item.label}:</span> <span>{item.children}</span>
-          </div>
-        ))}
-      </div>
-    ),
-    Divider: ({ children }: any) => <div>{children}</div>,
-    Table: ({ columns, dataSource }: any) => (
-      <div>
-        <table>
-          <thead>
-            <tr>
-              {columns?.map((col: any) => (
-                <th key={col.key}>{col.title}</th>
-              ))}
-            </tr>
-          </thead>
-        </table>
-      </div>
-    ),
-    Tag: ({ children }: any) => <span>{children}</span>,
-    Row: ({ children }: any) => <div>{children}</div>,
-    Col: ({ children }: any) => <div>{children}</div>,
-  };
-}, { virtual: true });
+const node = (over: object) => ({
+  nodeId: "n", role: "Worker", ipAddress: "10.0.0.1", status: "Healthy",
+  cpuPercent: 10, memoryPercent: 20, uptime: "1h", ...over,
+});
 
-describe("Cluster Details Page", () => {
-  const mockedUseAppSelector = useAppSelector as jest.Mock;
-  const mockedGetCluster = getCluster as jest.MockedFunction<typeof getCluster>;
-  const mockedGetClusterProperties = getClusterProperties as jest.MockedFunction<typeof getClusterProperties>;
+const dockerData = {
+  clusterId: 1, clusterName: "staging", description: "d", host: "h", version: "v1",
+  platform: "Docker", workerCount: 1, partitionCount: 2,
+  masterNodes: [node({ nodeId: "jg-master", role: "Master", containerName: "jg-master", network: "jasminenet" })],
+  workerNodes: [node({ nodeId: "jg-worker-0", containerName: "jg-worker-0", network: "jasminenet", status: "Down" })],
+  deploymentSummary: { platform: "Docker", dockerNetwork: "jasminenet", composeProject: "jasminegraph",
+    imageTag: "jasminegraph:2.4.1", imageSource: "local", unitsReadyText: "1 / 2", unitsSubText: "1 exited" },
+  aggregateMetrics: { cpuCurrent: 1, cpuHistory: [], memoryCurrent: 2, memoryHistory: [] },
+} as unknown as IClusterObservabilityData;
 
+describe("Cluster details page", () => {
   beforeEach(() => {
-    jest.clearAllMocks();
-
-    mockedUseAppSelector.mockImplementation((selector: any) =>
-      selector({
-        clusterData: { selectedCluster: null },
-      })
-    );
-
-    mockedGetCluster.mockResolvedValue({
-      data: {
-        id: "123",
-        name: "Test Cluster",
-        description: "Test cluster description",
-        host: "localhost:8080",
-      },
-    } as any);
-
-    mockedGetClusterProperties.mockResolvedValue({
-      data: {
-        version: "1.0.0",
-        workersCount: 5,
-        partitionCount: 10,
-      },
-    } as any);
+    (useClusterObservability as jest.Mock).mockReturnValue({ overview: dockerData, status: "ready", lastUpdated: 1 });
   });
 
-  it("renders cluster name and description", async () => {
-    render(<ClusterDetails params={{ id: "123" }} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("Test Cluster")).toBeInTheDocument();
-      expect(screen.getByText(/Test cluster description/i)).toBeInTheDocument();
-    });
+  it("renders Master Nodes", () => {
+    render(<Page params={{ id: "1" }} />);
+    expect(screen.getByText("Master Nodes")).toBeInTheDocument();
   });
 
-  it("displays cluster information section", async () => {
-    render(<ClusterDetails params={{ id: "123" }} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("Cluster Information")).toBeInTheDocument();
-      expect(screen.getByText(/Cluster ID/i)).toBeInTheDocument();
-      expect(screen.getByText(/JasmineGraph Version/i)).toBeInTheDocument();
-    });
+  it("shows an unavailable banner when no data could be loaded", () => {
+    (useClusterObservability as jest.Mock).mockReturnValue({ overview: null, status: "error", lastUpdated: null });
+    render(<Page params={{ id: "1" }} />);
+    expect(screen.getByText(/currently unavailable/i)).toBeInTheDocument();
   });
 });
