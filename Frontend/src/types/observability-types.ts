@@ -33,17 +33,6 @@ export interface INodeMetric {
   age?: string; // e.g. "14d", "2h"
 }
 
-export interface INetworkLinkMetric {
-  id: string;
-  source: string; // e.g. "master-0"
-  target: string; // e.g. "worker-0"
-  packetsPerSec: number; // e.g. 842
-  packetsPerSecFormatted?: string; // e.g. "842 pkt/s" or "1.3k pkt/s"
-  usedBandwidthMbps: number; // e.g. 210
-  capacityBandwidthMbps: number; // e.g. 1000
-  utilizationPercent: number; // e.g. 21
-}
-
 export interface IDeploymentSummary {
   platform: ClusterPlatformType;
   // Kubernetes-specific
@@ -86,7 +75,6 @@ export interface IClusterObservabilityData {
   partitionCount: number;
   masterNodes: INodeMetric[];
   workerNodes: INodeMetric[];
-  networkLinks: INetworkLinkMetric[];
   deploymentSummary: IDeploymentSummary;
   aggregateMetrics: IAggregateResourceMetrics;
 }

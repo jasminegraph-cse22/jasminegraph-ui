@@ -19,6 +19,7 @@ import clusterDataSlice from "./features/clusterData";
 import cacheDataSlice from "./features/cacheSlice";
 import queryDataSlice from "./features/queryData";
 import activityDataSlice from "./features/activityData";
+import observabilityDataSlice from "./features/observabilityData";
 
 export const store = configureStore({
   reducer: {
@@ -28,6 +29,7 @@ export const store = configureStore({
     cacheData: cacheDataSlice,
     queryData: queryDataSlice,
     activityData: activityDataSlice,
+    observabilityData: observabilityDataSlice,
   },
 });
 

@@ -14,7 +14,6 @@
 import {
   IClusterObservabilityData,
   INodeMetric,
-  INetworkLinkMetric,
   IDeploymentSummary,
   IAggregateResourceMetrics,
   ILogEntry,
@@ -60,25 +59,6 @@ export async function getNodeMetrics(
     console.error(`[Observability] Failed to fetch nodes for cluster ${clusterId}:`, err);
   }
   return { masterNodes: [], workerNodes: [] };
-}
-
-export async function getNetworkTopologyMetrics(
-  clusterId: string | number,
-  token?: string | null
-): Promise<INetworkLinkMetric[]> {
-  try {
-    const config: any = {};
-    if (token) {
-      config.headers = { Authorization: `Bearer ${token}` };
-    }
-    const res = await authApi.get(`/backend/clusters/${clusterId}/observability/network`, config);
-    if (res?.data?.data?.links) {
-      return res.data.data.links;
-    }
-  } catch (err) {
-    console.error(`[Observability] Failed to fetch network links for cluster ${clusterId}:`, err);
-  }
-  return [];
 }
 
 export async function getDeploymentMetrics(
