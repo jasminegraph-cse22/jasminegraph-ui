@@ -93,9 +93,15 @@ export async function fetchLokiLogs(
     }
 
     let query = selector;
+    // Apply the level filter inside LogQL so `limit` counts only matching lines
+    if (filters?.level === "ERROR") {
+      query = `${query} |~ "(?i)\\\\b(error|err|fatal|critical|exception)\\\\b"`;
+    } else if (filters?.level === "WARN") {
+      query = `${query} |~ "(?i)\\\\b(warn|warning)\\\\b"`;
+    }
     if (filters?.search && filters.search.trim().length > 0) {
       const safeSearch = escapeLogQLString(filters.search.trim());
-      query = `${selector} |= "${safeSearch}"`;
+      query = `${query} |= "${safeSearch}"`;
     }
 
     const res = await axios.get<ILokiQueryRangeResponse>(
