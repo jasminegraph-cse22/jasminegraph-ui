@@ -13,50 +13,35 @@
 
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect } from "react";
 import { Table, Spin } from "antd";
 import type { TableProps } from "antd";
 import { useAppSelector } from "@/redux/hook";
 import { useDispatch } from "react-redux";
 import { set_Selected_Cluster } from "@/redux/features/clusterData";
-import { getCluster, getClusterProperties } from "@/services/cluster-service";
-import { getClusterObservabilityMetrics } from "@/services/observability-service";
+import { getCluster } from "@/services/cluster-service";
+import useClusterObservability from "@/hooks/useClusterObservability";
 import useAccessToken from "@/hooks/useAccessToken";
-import { IClusterObservabilityData, INodeMetric } from "@/types/observability-types";
+import { INodeMetric } from "@/types/observability-types";
 import StatusBadge from "@/components/observability/StatusBadge";
 import ObservabilityProgressBar from "@/components/observability/ObservabilityProgressBar";
 
 export default function ClusterDetails({ params }: { params: { id: string } }) {
   const dispatch = useDispatch();
-  const [loading, setLoading] = useState<boolean>(true);
   const { selectedCluster } = useAppSelector((state) => state.clusterData);
-  const [observabilityData, setObservabilityData] = useState<IClusterObservabilityData | null>(null);
+  const { overview: observabilityData, status } = useClusterObservability(params.id);
   const { getSrvAccessToken } = useAccessToken();
+  const loading = status === "idle" || status === "loading";
 
   useEffect(() => {
     let isMounted = true;
-    async function loadData() {
-      setLoading(true);
-      try {
-        const token = getSrvAccessToken();
-        const metrics = await getClusterObservabilityMetrics(params.id, token);
-        if (isMounted) setObservabilityData(metrics);
-
-        // Try to fetch live cluster details if token available
-        if (token) {
-          const res = await getCluster(params.id, token).catch(() => null);
-          if (res?.data && isMounted) {
-            dispatch(set_Selected_Cluster(res.data));
-          }
-          await getClusterProperties(params.id).catch(() => null);
-        }
-      } catch (err) {
-        console.error("Failed to load cluster details: ", err);
-      } finally {
-        if (isMounted) setLoading(false);
-      }
+    async function loadSelectedCluster() {
+      const token = getSrvAccessToken();
+      if (!token) return;
+      const res = await getCluster(params.id, token).catch(() => null);
+      if (res?.data && isMounted) dispatch(set_Selected_Cluster(res.data));
     }
-    loadData();
+    loadSelectedCluster();
     return () => {
       isMounted = false;
     };
@@ -85,7 +70,7 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
       ),
     },
     {
-      title: "Pod / Namespace",
+      title: observabilityData?.platform === "Docker" ? "Container / Network" : "Pod / Namespace",
       key: "podNamespace",
       render: (_, record: INodeMetric) => (
         <div className="font-mono text-xs">
@@ -157,6 +142,11 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
 
   return (
     <div className="space-y-6">
+      {status === "error" && !observabilityData && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-lg p-3">
+          Observability data is currently unavailable. Retrying automatically.
+        </div>
+      )}
       {/* Cluster Header */}
       <div>
         <h1 className="text-2xl font-bold text-slate-900 tracking-tight mb-1">

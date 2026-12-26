@@ -13,44 +13,21 @@
 
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { Table, Spin } from "antd";
 import type { TableProps } from "antd";
-import { getClusterObservabilityMetrics } from "@/services/observability-service";
+import useClusterObservability from "@/hooks/useClusterObservability";
 import {
-  IClusterObservabilityData,
   INodeMetric,
 } from "@/types/observability-types";
 import DeploymentStatCard from "@/components/observability/DeploymentStatCard";
 import MetricAreaChart from "@/components/observability/MetricAreaChart";
 import StatusBadge from "@/components/observability/StatusBadge";
 import ObservabilityProgressBar from "@/components/observability/ObservabilityProgressBar";
-import useAccessToken from "@/hooks/useAccessToken";
 
 export default function DeploymentPage({ params }: { params: { id: string } }) {
-  const [loading, setLoading] = useState<boolean>(true);
-  const [data, setData] = useState<IClusterObservabilityData | null>(null);
-  const { getSrvAccessToken } = useAccessToken();
-
-  useEffect(() => {
-    let isMounted = true;
-    async function fetchData() {
-      setLoading(true);
-      try {
-        const token = getSrvAccessToken();
-        const result = await getClusterObservabilityMetrics(params.id, token);
-        if (isMounted) setData(result);
-      } catch (err) {
-        console.error("Failed to load deployment metrics: ", err);
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    }
-    fetchData();
-    return () => {
-      isMounted = false;
-    };
-  }, [params.id]);
+  const { overview: data, status } = useClusterObservability(params.id);
+  const loading = status === "idle" || status === "loading";
 
   if (loading && !data) {
     return (
@@ -61,7 +38,7 @@ export default function DeploymentPage({ params }: { params: { id: string } }) {
   }
 
   const isKubernetes = data?.platform === "Kubernetes";
-  const clusterName = data?.clusterName || `prod-graph-${params.id}`;
+  const clusterName = data?.clusterName || `cluster-${params.id}`;
   const summary = data?.deploymentSummary;
   const allNodes: INodeMetric[] = [
     ...(data?.masterNodes || []),
@@ -85,7 +62,7 @@ export default function DeploymentPage({ params }: { params: { id: string } }) {
       dataIndex: "namespace",
       key: "namespace",
       render: (val: string) => (
-        <span className="font-mono text-xs text-slate-600">{val || "jasminegraph"}</span>
+        <span className="font-mono text-xs text-slate-600">{val || summary?.namespace || "—"}</span>
       ),
     },
     {
@@ -126,7 +103,7 @@ export default function DeploymentPage({ params }: { params: { id: string } }) {
       key: "age",
       render: (age: string, record: INodeMetric) => (
         <span className="text-xs text-slate-600 font-medium">
-          {age || record.uptime || "14d"}
+          {age || record.uptime || "—"}
         </span>
       ),
     },
@@ -149,7 +126,7 @@ export default function DeploymentPage({ params }: { params: { id: string } }) {
       dataIndex: "network",
       key: "network",
       render: (val: string) => (
-        <span className="font-mono text-xs text-slate-600">{val || "jasminenet"}</span>
+        <span className="font-mono text-xs text-slate-600">{val || summary?.dockerNetwork || "—"}</span>
       ),
     },
     {
@@ -196,6 +173,11 @@ export default function DeploymentPage({ params }: { params: { id: string } }) {
 
   return (
     <div className="space-y-6">
+      {status === "error" && !data && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-lg p-3">
+          Observability data is currently unavailable. Retrying automatically.
+        </div>
+      )}
       {/* Title & Subtitle */}
       <div>
         <h1 className="text-2xl font-bold text-slate-900 tracking-tight mb-1">

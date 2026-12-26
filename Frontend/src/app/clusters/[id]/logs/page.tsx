@@ -49,7 +49,12 @@ export default function LogsPage({ params }: { params: { id: string } }) {
     fetchLogs();
   }, [fetchLogs]);
 
-  const availableNodes = Array.from(new Set(logs.map((l) => l.node))).sort();
+  const [knownNodes, setKnownNodes] = useState<string[]>([]);
+  useEffect(() => {
+    // Accumulate nodes so the dropdown does not shrink after a node filter is applied
+    setKnownNodes((prev) => Array.from(new Set([...prev, ...logs.map((l) => l.node)])).sort());
+  }, [logs]);
+  const availableNodes = knownNodes;
 
   const filteredLogs = logs.filter((log) => {
     if (selectedNode !== "all" && log.node !== selectedNode) return false;

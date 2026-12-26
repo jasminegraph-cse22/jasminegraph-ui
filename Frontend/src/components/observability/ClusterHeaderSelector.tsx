@@ -20,6 +20,7 @@ import { set_Selected_Cluster } from "@/redux/features/clusterData";
 import { IClusterDetails } from "@/types/cluster-types";
 import { getAllClusters } from "@/services/cluster-service";
 import useAccessToken from "@/hooks/useAccessToken";
+import { useAppSelector } from "@/redux/hook";
 
 interface ClusterHeaderSelectorProps {
   currentClusterId: string | number;
@@ -33,6 +34,7 @@ export default function ClusterHeaderSelector({
   const dispatch = useDispatch();
   const { getSrvAccessToken } = useAccessToken();
 
+  const observabilityByCluster = useAppSelector((s) => s.observabilityData.byCluster);
   const [clustersList, setClustersList] = useState<IClusterDetails[]>([]);
 
   useEffect(() => {
@@ -79,6 +81,16 @@ export default function ClusterHeaderSelector({
     <div className="flex items-center gap-3 mb-5 overflow-x-auto pb-1 scrollbar-none">
       {clustersList.map((cluster) => {
         const isActive = cluster.id === activeId;
+        // Platform is only known once a cluster's observability data has been loaded
+        const platform = observabilityByCluster[String(cluster.id)]?.overview?.platform;
+        const dotClass =
+          platform === "Kubernetes"
+            ? "bg-purple-600"
+            : platform === "Docker"
+            ? "bg-blue-500"
+            : isActive
+            ? "bg-blue-600"
+            : "bg-blue-400";
         return (
           <button
             key={cluster.id}
@@ -91,13 +103,11 @@ export default function ClusterHeaderSelector({
             }`}
           >
             <span
-              className={`w-2 h-2 rounded-full ${
-                isActive ? "bg-blue-600" : "bg-blue-400"
-              }`}
+              className={`w-2 h-2 rounded-full ${dotClass}`}
             />
             <span className="font-semibold">{cluster.name}</span>
             <span className="text-slate-400">·</span>
-            <span className="text-slate-500 font-mono">{cluster.host}</span>
+            <span className="text-slate-500">{platform ?? cluster.host}</span>
           </button>
         );
       })}
