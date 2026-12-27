@@ -26,6 +26,8 @@ import {
 import { getClusterDetails, IConnection, telnetConnection } from "./graph.controller";
 import { getClusterByIdRepo } from '../repository/cluster.repository';
 
+const INTERACTIVE_FRONTEND_PORT = 7777;
+
 let clients: Map<string, WebSocket> = new Map(); // Map of client IDs to WebSocket connections
 
 export const setupWebSocket = (server: any) => {
@@ -216,22 +218,22 @@ const streamQueryResult = async (clientId: string, clusterId:string, graphId:str
   try {
     telnetConnection({host: connection.host, port: connection.port})((tSocket: any) => {
       console.log("Telnet callback entered");
-      producer();
+      // Only the interactive listener prompts for the graph ID and query.
+      const interactive = Number(connection.port) === INTERACTIVE_FRONTEND_PORT;
       let stage = 0;
-      tSocket.on('data', (buffer) => {
+      const onData = (buffer: Buffer) => {
         const msg = buffer.toString(UTF8_FORMAT);
         console.log("========== TELNET DATA ==========");
         console.log(msg);
         console.log("=================================");
 
-        // Handle interactive Cypher protocol
-        if (msg.includes("Graph ID:") && stage === 0) {
+        if (interactive && stage === 0 && msg.includes("Graph ID:")) {
           stage = 1;
           console.log("Sending Graph ID:", graphId);
           tSocket.write(graphId + '\n', UTF8_FORMAT);
           return;
         }
-        if (msg.includes("Input query") && stage === 1) {
+        if (interactive && stage === 1 && msg.includes("Input query")) {
           stage = 2;
           console.log("Sending Query:");
           console.log(query);
@@ -239,12 +241,13 @@ const streamQueryResult = async (clientId: string, clusterId:string, graphId:str
           return;
         }
         sharedBuffer.push(msg);
-      });
-      tSocket.on('end', () => {
-        console.log('Telnet connection ended');
-      });
+      };
+      // TelnetSocket.on returns the underlying stream, shared between queries.
+      const input: NodeJS.EventEmitter = tSocket.on('data', onData);
+      void producer().finally(() => input.removeListener('data', onData));
       console.log("Starting Cypher session");
-      tSocket.write(CYPHER_COMMAND + '\n', UTF8_FORMAT);
+      const command = interactive ? CYPHER_COMMAND : `${CYPHER_COMMAND}|${graphId}|${query}`;
+      tSocket.write(command + '\n', UTF8_FORMAT);
     });
   } catch (err) {
     console.error("QUERY ERROR");
