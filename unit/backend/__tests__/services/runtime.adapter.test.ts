@@ -13,6 +13,9 @@ limitations under the License.
 
 import {
   formatDuration,
+  isMasterContainer,
+  namespaceFromHost,
+  selectClusterContainers,
   parseCpuCores,
   parseMemoryBytes,
 } from '../../../../Backend/src/services/telemetry/runtime.adapter';
@@ -39,5 +42,61 @@ describe('runtime.adapter helpers', () => {
     expect(formatDuration(10 * 60000)).toBe('10m');
     expect(formatDuration(130 * 60000)).toBe('2h 10m');
     expect(formatDuration((14 * 24 * 60 + 6 * 60) * 60000)).toBe('14d 6h');
+  });
+});
+
+type TestContainer = Parameters<typeof selectClusterContainers>[0][number];
+
+const container = (
+  name: string,
+  network: string,
+  ip: string,
+  extra: Partial<TestContainer> = {}
+): TestContainer => ({
+  Id: name,
+  Names: [`/${name}`],
+  Image: 'jasminegraph:latest',
+  State: 'running',
+  NetworkSettings: { Networks: { [network]: { IPAddress: ip } } },
+  ...extra,
+});
+
+describe('selectClusterContainers', () => {
+  const masterA = container('a-master', 'netA', '172.28.5.7', { Ports: [{ PrivatePort: 7776, PublicPort: 7776 }] });
+  const workerA = container('sad_carver', 'netA', '172.28.5.2');
+  const masterB = container('b-master', 'netB', '172.30.0.7', { Ports: [{ PrivatePort: 7776, PublicPort: 7780 }] });
+  const workerB = container('keen_perlman', 'netB', '172.30.0.2');
+  const all = [masterA, workerA, masterB, workerB];
+
+  it('detects masters by port or name', () => {
+    expect(isMasterContainer(masterA)).toBe(true);
+    expect(isMasterContainer(workerA)).toBe(false);
+  });
+
+  it('matches the cluster master by container IP and keeps only its network', () => {
+    expect(selectClusterContainers(all, '172.30.0.7', 7776)).toEqual([masterB, workerB]);
+  });
+
+  it('matches by published port', () => {
+    expect(selectClusterContainers(all, 'server.example.com', 7780)).toEqual([masterB, workerB]);
+  });
+
+  it('returns nothing instead of guessing when several masters exist and none match', () => {
+    expect(selectClusterContainers(all, '10.9.9.9', 9999)).toEqual([]);
+  });
+
+  it('uses a lone master when the address is only an alias', () => {
+    expect(selectClusterContainers([masterA, workerA], 'localhost', 1234)).toEqual([masterA, workerA]);
+  });
+});
+
+describe('namespaceFromHost', () => {
+  it('reads the namespace from a service DNS name', () => {
+    expect(namespaceFromHost('jasminegraph-master-service.prod')).toBe('prod');
+    expect(namespaceFromHost('jasminegraph-master-service.prod.svc.cluster.local')).toBe('prod');
+  });
+  it('ignores IPs and bare names', () => {
+    expect(namespaceFromHost('10.42.0.14')).toBeNull();
+    expect(namespaceFromHost('jasminegraph-master-service')).toBeNull();
   });
 });

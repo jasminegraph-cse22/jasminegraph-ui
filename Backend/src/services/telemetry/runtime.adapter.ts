@@ -27,6 +27,8 @@ const K8S_SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount";
 const MASTER_FRONTEND_PORT = 7776;
 const RESTART_DEGRADED_THRESHOLD = 2;
 const CPU_DEGRADED_THRESHOLD = 85;
+// Exited containers older than this are hidden so past runs don't clutter the list
+const STOPPED_VISIBLE_MS = Number(process.env.STOPPED_CONTAINER_WINDOW_MIN || 60) * 60000;
 
 // Supporting infra containers/pods that should NOT be treated as JasmineGraph compute nodes
 const EXCLUDED_NAME_PREFIXES = [
@@ -55,7 +57,7 @@ interface IDockerContainer {
   State?: string;
   Created?: number;
   Labels?: Record<string, string>;
-  Ports?: Array<{ PrivatePort?: number; PublicPort?: number }>;
+  Ports?: Array<{ PrivatePort?: number; PublicPort?: number; IP?: string }>;
   NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> };
 }
 
@@ -71,7 +73,7 @@ interface IDockerStats {
 
 interface IDockerInspect {
   RestartCount?: number;
-  State?: { StartedAt?: string };
+  State?: { StartedAt?: string; FinishedAt?: string };
 }
 
 interface IK8sPod {
@@ -208,24 +210,80 @@ function isInfraContainer(name: string): boolean {
   return EXCLUDED_NAME_PREFIXES.some((p) => name.startsWith(p));
 }
 
+const containerName = (c: IDockerContainer): string => (c.Names?.[0] || "").replace(/^\//, "");
+
+const containerNetworks = (c: IDockerContainer): string[] => Object.keys(c.NetworkSettings?.Networks || {});
+
+/** A JasmineGraph master exposes the UI frontend port (7776) or is named like one. */
+export function isMasterContainer(c: IDockerContainer): boolean {
+  const name = containerName(c).toLowerCase();
+  return (
+    Boolean(c.Ports?.some((p) => p.PrivatePort === MASTER_FRONTEND_PORT)) ||
+    name.includes("master") ||
+    name.includes("jasminegraph-jasminegraph")
+  );
+}
+
+/** Exact address match: container IP, container name or compose service name. */
+function matchesClusterHost(c: IDockerContainer, host: string): boolean {
+  const h = host.trim().toLowerCase();
+  const ips = Object.values(c.NetworkSettings?.Networks || {}).map((n) => n.IPAddress);
+  const service = (c.Labels?.["com.docker.compose.service"] || "").toLowerCase();
+  return ips.includes(host) || containerName(c).toLowerCase() === h || (Boolean(service) && service === h);
+}
+
+/** Weaker match: the cluster port is published on the Docker host (host is then the Docker host's own address). */
+function matchesClusterPort(c: IDockerContainer, port: number): boolean {
+  return Boolean(c.Ports?.some((p) => p.PublicPort === port));
+}
+
+/**
+ * Restricts the host's JasmineGraph containers to the ones that belong to one cluster:
+ * its master (matched by the cluster's host/port) plus the workers sharing a Docker network with it.
+ * Returns an empty list when no master can be attributed to the cluster, instead of guessing.
+ */
+export function selectClusterContainers(
+  all: IDockerContainer[],
+  host: string,
+  port: number
+): IDockerContainer[] {
+  const masters = all.filter(isMasterContainer);
+  // An exact host match beats a published-port match, which can be shared between clusters
+  const byHost = masters.filter((c) => matchesClusterHost(c, host));
+  const byPort = masters.filter((c) => matchesClusterPort(c, port));
+  // Single-cluster hosts: an unambiguous lone master is safe to use even if the address is an alias
+  const master = byHost[0] ?? byPort[0] ?? (masters.length === 1 ? masters[0] : undefined);
+  if (!master) return [];
+  const networks = new Set(containerNetworks(master));
+  return all.filter(
+    (c) =>
+      c === master ||
+      (!isMasterContainer(c) && containerNetworks(c).some((n) => networks.has(n)))
+  );
+}
+
 /**
  * Discovers live JasmineGraph engine containers via the local Docker Engine Unix socket.
  */
-async function discoverDockerRuntime(clusterHost: string): Promise<IRuntimeDiscoveryResult | null> {
+async function discoverDockerRuntime(
+  clusterHost: string,
+  clusterPort: number
+): Promise<IRuntimeDiscoveryResult | null> {
   if (!fs.existsSync(DOCKER_SOCKET_PATH)) return null;
 
   try {
     const containers = await dockerGet<IDockerContainer[]>("/containers/json", { all: 1 });
-    const jgContainers = (Array.isArray(containers) ? containers : []).filter((c) => {
-      const name = (c.Names?.[0] || "").replace(/^\//, "").toLowerCase();
+    const engineContainers = (Array.isArray(containers) ? containers : []).filter((c) => {
+      const name = containerName(c).toLowerCase();
       const image = (c.Image || "").toLowerCase();
       return !isInfraContainer(name) && (image === "jasminegraph" || image.startsWith("jasminegraph:"));
     });
+    const jgContainers = selectClusterContainers(engineContainers, clusterHost, clusterPort);
     if (jgContainers.length === 0) return null;
 
     const nowMs = Date.now();
-    const nodes: INodeMetric[] = await Promise.all(
-      jgContainers.map(async (c, idx) => {
+    const discovered = await Promise.all(
+      jgContainers.map(async (c, idx): Promise<INodeMetric | null> => {
         const cleanName = (c.Names?.[0] || `jg-node-${idx}`).replace(/^\//, "");
         const networks = c.NetworkSettings?.Networks || {};
         const networkName = Object.keys(networks)[0] || "jasminenet";
@@ -235,6 +293,11 @@ async function discoverDockerRuntime(clusterHost: string): Promise<IRuntimeDisco
           isRunning ? fetchDockerContainerStats(c.Id) : Promise.resolve(null),
           fetchDockerInspect(c.Id),
         ]);
+        // Hide containers that stopped long ago (leftovers from earlier runs)
+        const finishedMs = inspect.State?.FinishedAt ? Date.parse(inspect.State.FinishedAt) : NaN;
+        if (!isRunning && Number.isFinite(finishedMs) && finishedMs > 0 && nowMs - finishedMs > STOPPED_VISIBLE_MS) {
+          return null;
+        }
         const restarts = inspect.RestartCount ?? 0;
         const cpuPercent = stats?.cpuPercent ?? 0;
 
@@ -244,12 +307,7 @@ async function discoverDockerRuntime(clusterHost: string): Promise<IRuntimeDisco
           ? "Degraded"
           : "Healthy";
 
-        // The master is the only engine container exposing the UI frontend port (7776)
-        const isMaster =
-          c.Ports?.some((p) => p.PrivatePort === MASTER_FRONTEND_PORT) ||
-          cleanName.toLowerCase().includes("master") ||
-          cleanName.toLowerCase().includes("jasminegraph-jasminegraph") ||
-          ipAddress === clusterHost;
+        const isMaster = isMasterContainer(c) || ipAddress === clusterHost;
 
         const startMs = inspect.State?.StartedAt ? Date.parse(inspect.State.StartedAt) : NaN;
         const uptimeMs = Number.isFinite(startMs) && startMs > 0 ? nowMs - startMs : c.Created ? nowMs - c.Created * 1000 : 0;
@@ -270,13 +328,15 @@ async function discoverDockerRuntime(clusterHost: string): Promise<IRuntimeDisco
         } as INodeMetric;
       })
     );
+    const nodes = discovered.filter((n): n is INodeMetric => n !== null);
+    if (nodes.length === 0) return null;
 
     const masterNodes = nodes.filter((n) => n.role === "Master");
     const workerNodes = nodes.filter((n) => n.role === "Worker");
 
     const runningCount = nodes.filter((n) => n.status !== "Down").length;
     const exitedCount = nodes.length - runningCount;
-    const first = jgContainers[0];
+    const first = jgContainers.find(isMasterContainer) ?? jgContainers[0];
     const imageTag = first.Image || "jasminegraph:latest";
 
     return {
@@ -301,7 +361,19 @@ async function discoverDockerRuntime(clusterHost: string): Promise<IRuntimeDisco
   }
 }
 
-function resolveK8sNamespace(): string {
+/**
+ * Extracts the namespace from a service DNS name such as "jasminegraph-master-service.prod[.svc.cluster.local]".
+ * Returns null for IPs and bare service names.
+ */
+export function namespaceFromHost(host: string): string | null {
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
+  const m = /^[a-z0-9-]+\.([a-z0-9-]+)(\.svc(\..*)?)?$/i.exec(host.trim());
+  return m ? m[1] : null;
+}
+
+function resolveK8sNamespace(clusterHost: string): string {
+  const fromHost = namespaceFromHost(clusterHost);
+  if (fromHost) return fromHost;
   if (process.env.KUBERNETES_NAMESPACE) return process.env.KUBERNETES_NAMESPACE;
   const nsFile = `${K8S_SA_DIR}/namespace`;
   try {
@@ -361,7 +433,7 @@ function resolveWorkloadKind(pods: IK8sPod[]): string {
 /**
  * Discovers live JasmineGraph pods via the in-cluster Kubernetes API (when running inside K8s).
  */
-async function discoverKubernetesRuntime(): Promise<IRuntimeDiscoveryResult | null> {
+async function discoverKubernetesRuntime(clusterHost: string): Promise<IRuntimeDiscoveryResult | null> {
   const k8sHost = process.env.KUBERNETES_SERVICE_HOST;
   const k8sPort = process.env.KUBERNETES_SERVICE_PORT || "443";
   const tokenPath = `${K8S_SA_DIR}/token`;
@@ -369,7 +441,7 @@ async function discoverKubernetesRuntime(): Promise<IRuntimeDiscoveryResult | nu
 
   try {
     const token = fs.readFileSync(tokenPath, "utf8").trim();
-    const namespace = resolveK8sNamespace();
+    const namespace = resolveK8sNamespace(clusterHost);
     const caPath = `${K8S_SA_DIR}/ca.crt`;
     const httpsAgent = new https.Agent({
       ca: fs.existsSync(caPath) ? fs.readFileSync(caPath) : undefined,
@@ -453,9 +525,10 @@ async function discoverKubernetesRuntime(): Promise<IRuntimeDiscoveryResult | nu
  * in-cluster) or Docker. Returns null if neither reports matching JasmineGraph compute units.
  */
 export async function discoverClusterRuntime(
-  clusterHost: string
+  clusterHost: string,
+  clusterPort: number
 ): Promise<IRuntimeDiscoveryResult | null> {
-  const k8sResult = await discoverKubernetesRuntime();
+  const k8sResult = await discoverKubernetesRuntime(clusterHost);
   if (k8sResult) return k8sResult;
-  return discoverDockerRuntime(clusterHost);
+  return discoverDockerRuntime(clusterHost, clusterPort);
 }

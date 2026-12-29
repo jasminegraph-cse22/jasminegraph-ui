@@ -124,7 +124,7 @@ export async function getClusterOverviewService(
   if (!cluster) return null;
 
   const [runtime, promUsage, promAggregate] = await Promise.all([
-    discoverClusterRuntime(cluster.host),
+    discoverClusterRuntime(cluster.host, cluster.port),
     fetchNodeUsageFromPrometheus(),
     fetchAggregateMetricsFromPrometheus(),
   ]);
@@ -162,7 +162,7 @@ export async function getNodeMetricsService(
   if (!cluster) return null;
 
   const [runtime, promUsage] = await Promise.all([
-    discoverClusterRuntime(cluster.host),
+    discoverClusterRuntime(cluster.host, cluster.port),
     fetchNodeUsageFromPrometheus(),
   ]);
 
@@ -182,7 +182,7 @@ export async function getDeploymentMetricsService(
   if (!cluster) return null;
 
   const [runtime, promUsage, promAggregate] = await Promise.all([
-    discoverClusterRuntime(cluster.host),
+    discoverClusterRuntime(cluster.host, cluster.port),
     fetchNodeUsageFromPrometheus(),
     fetchAggregateMetricsFromPrometheus(),
   ]);
