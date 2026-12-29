@@ -3,7 +3,7 @@ These rules apply to any AI Coding Agent (Antigravity, Claude Code, etc.) operat
 
 ## 1. PR Size & Commits
 *   **Small PRs**: Limit your code modifications to a maximum of 150-200 lines of code per task. If a user requests a massive feature, stop and ask them to break it down into smaller, verifiable chunks.
-*   **Commits**: Use Conventional Commits format (e.g., `feat(frontend): add graph visualizer`, `fix(backend): resolve token refresh loop`).
+*   Follow the [Git commit and pull request guidelines](03_git_guidelines.md) when drafting messages, creating commits or preparing pull requests.
 
 ## 2. Verification
 *   **Docker Environment & IDE Errors**: This repository relies heavily on Docker containers. Local IDE warnings may stem from missing or out-of-sync `node_modules` on the host environment, but do not ignore actual compilation failures.

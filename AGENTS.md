@@ -5,3 +5,5 @@ All detailed rules, coding standards, and architectural constraints are located 
 
 **Instructions for AI Agents:**
 When starting a task, you MUST adhere to the rules defined in `.agents/rules/01_coding_standards.md` and `.agents/rules/02_agent_behavior.md`. For component-specific boundaries, refer to the documents in `.agents/rules/architecture/`.
+
+Follow the [Git commit and pull request guidelines](.agents/rules/03_git_guidelines.md) when drafting messages, creating commits or preparing pull requests.
