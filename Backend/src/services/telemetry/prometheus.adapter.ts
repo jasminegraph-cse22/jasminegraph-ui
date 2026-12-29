@@ -58,7 +58,7 @@ function clampPercent(val: number): number {
 }
 
 /**
- * Formats packets/sec for display (e.g. 1320 -> "1.3k pkt/s").
+ * Formats packets/sec for display (e.g., 1320 -> "1.3k pkt/s").
  */
 function formatPps(pps: number): string {
   if (pps >= 1000) return `${(pps / 1000).toFixed(1)}k pkt/s`;
