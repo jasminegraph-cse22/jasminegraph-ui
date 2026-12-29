@@ -91,7 +91,8 @@ async function promRangeQuery(query: string): Promise<ITimeSeriesPoint[] | null>
   if (!PROMETHEUS_URL) return null;
   try {
     const nowSec = Math.floor(Date.now() / 1000);
-    const startSec = nowSec - 30 * 60;
+    const THIRTY_MINUTES_IN_SECONDS = 30 * 60;
+    const startSec = nowSec - THIRTY_MINUTES_IN_SECONDS;
     const res = await axios.get<IPromQueryResponse>(
       `${PROMETHEUS_URL}/api/v1/query_range`,
       {
