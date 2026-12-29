@@ -18,14 +18,16 @@ import { Spin } from "antd";
 import useClusterObservability from "@/hooks/useClusterObservability";
 import { INodeMetric } from "@/types/observability-types";
 import NodeCard from "@/components/observability/NodeCard";
+import ClusterHealthSummary from "@/components/observability/ClusterHealthSummary";
+import { NO_RUNTIME_DATA_MESSAGE, sortBySeverity } from "@/utils/observability";
 
 export default function InstancePage({ params }: { params: { id: string } }) {
-  const { overview: data, status } = useClusterObservability(params.id);
+  const { overview: data, status, lastUpdated } = useClusterObservability(params.id);
   const loading = status === "idle" || status === "loading";
 
   const allNodes: INodeMetric[] = [
     ...(data?.masterNodes || []),
-    ...(data?.workerNodes || []),
+    ...sortBySeverity(data?.workerNodes || []),
   ];
 
   if (loading && !data) {
@@ -55,6 +57,8 @@ export default function InstancePage({ params }: { params: { id: string } }) {
         </p>
       </div>
 
+      <ClusterHealthSummary nodes={allNodes} lastUpdated={lastUpdated} />
+
       {/* Node cards grid */}
       {allNodes.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -64,7 +68,7 @@ export default function InstancePage({ params }: { params: { id: string } }) {
           </div>
         ) : (
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-10 text-center text-sm text-slate-500">
-            No live compute nodes detected for this cluster.
+            {NO_RUNTIME_DATA_MESSAGE}
           </div>
         )}
     </div>

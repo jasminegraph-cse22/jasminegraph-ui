@@ -24,9 +24,11 @@ import DeploymentStatCard from "@/components/observability/DeploymentStatCard";
 import MetricAreaChart from "@/components/observability/MetricAreaChart";
 import StatusBadge from "@/components/observability/StatusBadge";
 import ObservabilityProgressBar from "@/components/observability/ObservabilityProgressBar";
+import ClusterHealthSummary from "@/components/observability/ClusterHealthSummary";
+import { NO_RUNTIME_DATA_MESSAGE, sortBySeverity } from "@/utils/observability";
 
 export default function DeploymentPage({ params }: { params: { id: string } }) {
-  const { overview: data, status } = useClusterObservability(params.id);
+  const { overview: data, status, lastUpdated } = useClusterObservability(params.id);
   const loading = status === "idle" || status === "loading";
 
   if (loading && !data) {
@@ -188,6 +190,8 @@ export default function DeploymentPage({ params }: { params: { id: string } }) {
         </p>
       </div>
 
+      <ClusterHealthSummary nodes={allNodes} lastUpdated={lastUpdated} />
+
       {/* Top 4 Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {isKubernetes ? (
@@ -265,7 +269,8 @@ export default function DeploymentPage({ params }: { params: { id: string } }) {
         <div className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
           <Table
             columns={isKubernetes ? k8sColumns : dockerColumns}
-            dataSource={allNodes}
+            dataSource={sortBySeverity(allNodes)}
+            locale={{ emptyText: NO_RUNTIME_DATA_MESSAGE }}
             rowKey="nodeId"
             pagination={false}
             size="middle"

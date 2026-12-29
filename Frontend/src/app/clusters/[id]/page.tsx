@@ -25,11 +25,13 @@ import useAccessToken from "@/hooks/useAccessToken";
 import { INodeMetric } from "@/types/observability-types";
 import StatusBadge from "@/components/observability/StatusBadge";
 import ObservabilityProgressBar from "@/components/observability/ObservabilityProgressBar";
+import ClusterHealthSummary from "@/components/observability/ClusterHealthSummary";
+import { NO_RUNTIME_DATA_MESSAGE, sortBySeverity } from "@/utils/observability";
 
 export default function ClusterDetails({ params }: { params: { id: string } }) {
   const dispatch = useDispatch();
   const { selectedCluster } = useAppSelector((state) => state.clusterData);
-  const { overview: observabilityData, status } = useClusterObservability(params.id);
+  const { overview: observabilityData, status, lastUpdated } = useClusterObservability(params.id);
   const { getSrvAccessToken } = useAccessToken();
   const loading = status === "idle" || status === "loading";
 
@@ -200,6 +202,11 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
         </div>
       </div>
 
+      <ClusterHealthSummary
+        nodes={[...(observabilityData?.masterNodes || []), ...(observabilityData?.workerNodes || [])]}
+        lastUpdated={lastUpdated}
+      />
+
       {/* Master Nodes Section */}
       <div className="space-y-3">
         <h2 className="text-base font-semibold text-slate-800 tracking-tight">
@@ -208,7 +215,8 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
         <div className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
           <Table
             columns={nodeColumns}
-            dataSource={observabilityData?.masterNodes || []}
+            dataSource={sortBySeverity(observabilityData?.masterNodes || [])}
+            locale={{ emptyText: NO_RUNTIME_DATA_MESSAGE }}
             rowKey="nodeId"
             pagination={false}
             size="middle"
@@ -224,7 +232,8 @@ export default function ClusterDetails({ params }: { params: { id: string } }) {
         <div className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
           <Table
             columns={nodeColumns}
-            dataSource={observabilityData?.workerNodes || []}
+            dataSource={sortBySeverity(observabilityData?.workerNodes || [])}
+            locale={{ emptyText: NO_RUNTIME_DATA_MESSAGE }}
             rowKey="nodeId"
             pagination={false}
             size="middle"
