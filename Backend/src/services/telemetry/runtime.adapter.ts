@@ -238,6 +238,15 @@ function matchesClusterPort(c: IDockerContainer, port: number): boolean {
 }
 
 /**
+ * A stopped container created before the current master started belongs to an earlier run
+ * (the master spawns fresh, randomly named workers on every start), so it is not part of the cluster now.
+ */
+export function isFromPreviousRun(c: IDockerContainer, masterStartMs: number): boolean {
+  if (c.State === "running" || !Number.isFinite(masterStartMs) || masterStartMs <= 0) return false;
+  return Boolean(c.Created) && (c.Created as number) * 1000 < masterStartMs;
+}
+
+/**
  * Restricts the host's JasmineGraph containers to the ones that belong to one cluster:
  * its master (matched by the cluster's host/port) plus the workers sharing a Docker network with it.
  * Returns an empty list when no master can be attributed to the cluster, instead of guessing.
@@ -282,8 +291,13 @@ async function discoverDockerRuntime(
     if (jgContainers.length === 0) return null;
 
     const nowMs = Date.now();
+    const masterContainer = jgContainers.find(isMasterContainer) ?? jgContainers[0];
+    const masterInspect = await fetchDockerInspect(masterContainer.Id);
+    const masterStartMs = masterInspect.State?.StartedAt ? Date.parse(masterInspect.State.StartedAt) : NaN;
+    const current = jgContainers.filter((c) => c === masterContainer || !isFromPreviousRun(c, masterStartMs));
+
     const discovered = await Promise.all(
-      jgContainers.map(async (c, idx): Promise<INodeMetric | null> => {
+      current.map(async (c, idx): Promise<INodeMetric | null> => {
         const cleanName = (c.Names?.[0] || `jg-node-${idx}`).replace(/^\//, "");
         const networks = c.NetworkSettings?.Networks || {};
         const networkName = Object.keys(networks)[0] || "jasminenet";

@@ -13,6 +13,7 @@ limitations under the License.
 
 import {
   formatDuration,
+  isFromPreviousRun,
   isMasterContainer,
   namespaceFromHost,
   selectClusterContainers,
@@ -98,5 +99,26 @@ describe('namespaceFromHost', () => {
   it('ignores IPs and bare names', () => {
     expect(namespaceFromHost('10.42.0.14')).toBeNull();
     expect(namespaceFromHost('jasminegraph-master-service')).toBeNull();
+  });
+});
+
+describe('isFromPreviousRun', () => {
+  const masterStart = Date.parse('2026-12-29T10:00:00Z');
+  const sec = (iso: string) => Date.parse(iso) / 1000;
+
+  it('hides stopped workers created before the current master started', () => {
+    const old = container('sad_carver', 'jasminenet', '', { State: 'exited', Created: sec('2026-12-29T09:30:00Z') });
+    expect(isFromPreviousRun(old, masterStart)).toBe(true);
+  });
+
+  it('keeps a worker of the current run that crashed', () => {
+    const crashed = container('modest_tu', 'jasminenet', '', { State: 'exited', Created: sec('2026-12-29T10:01:00Z') });
+    expect(isFromPreviousRun(crashed, masterStart)).toBe(false);
+  });
+
+  it('never hides running containers or works without a master start time', () => {
+    const running = container('elegant_galileo', 'jasminenet', '', { Created: sec('2026-12-29T09:00:00Z') });
+    expect(isFromPreviousRun(running, masterStart)).toBe(false);
+    expect(isFromPreviousRun(container('x', 'n', '', { State: 'exited', Created: 1 }), NaN)).toBe(false);
   });
 });
