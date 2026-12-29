@@ -41,7 +41,7 @@ interface IPromQueryResponse {
 }
 
 /**
- * Formats a unix timestamp into a relative time label (e.g. "25m ago", "now").
+ * Formats a unix timestamp into a relative time label (e.g., "25m ago", "now").
  */
 function formatRelativeLabel(unixSec: number, nowSec: number): string {
   const diffMin = Math.round((nowSec - unixSec) / 60);
