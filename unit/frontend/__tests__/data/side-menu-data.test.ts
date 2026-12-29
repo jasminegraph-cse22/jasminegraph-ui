@@ -69,4 +69,22 @@ describe("side-menu-data", () => {
 
     expect(router.push).toHaveBeenCalledWith(Routes.SIDE_MENU_ROUTES.graphPanel);
   });
+
+  it.each(["admin", "viewer"])("keeps the About item enabled for role %s", (role) => {
+    const items: any[] = getSideMenuData(router, role) as any[];
+    const aboutMenuItem = items.find((item) => item.key === Routes.SIDE_MENU_ROUTES.about);
+
+    expect(aboutMenuItem).toBeDefined();
+    expect(aboutMenuItem.label).toBe("About");
+    expect(aboutMenuItem.disabled).toBeFalsy();
+  });
+
+  it.each(["admin", "viewer"])("navigates to the about page when About is clicked as %s", (role) => {
+    const items: any[] = getSideMenuData(router, role) as any[];
+    const aboutMenuItem = items.find((item) => item.key === Routes.SIDE_MENU_ROUTES.about);
+
+    aboutMenuItem.onClick();
+
+    expect(router.push).toHaveBeenCalledWith(Routes.SIDE_MENU_ROUTES.about);
+  });
 });
