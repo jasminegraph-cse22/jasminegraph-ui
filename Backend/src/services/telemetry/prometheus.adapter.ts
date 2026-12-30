@@ -48,7 +48,7 @@ interface IPromQueryResponse {
 }
 
 /**
- * Formats a unix timestamp into a relative time label (e.g. "25m ago", "now").
+ * Formats a unix timestamp into a relative time label (e.g., "25m ago", "now").
  */
 function formatRelativeLabel(unixSec: number, nowSec: number): string {
   const diffMin = Math.round((nowSec - unixSec) / 60);
@@ -65,7 +65,7 @@ function clampPercent(val: number): number {
 }
 
 /**
- * Formats packets/sec for display (e.g. 1320 -> "1.3k pkt/s").
+ * Formats packets/sec for display (e.g., 1320 -> "1.3k pkt/s").
  */
 export function formatPps(pps: number): string {
   if (!Number.isFinite(pps) || pps <= 0) return "0 pkt/s";
@@ -109,7 +109,8 @@ async function promRangeQuery(query: string): Promise<ITimeSeriesPoint[] | null>
   if (!PROMETHEUS_URL) return null;
   try {
     const nowSec = Math.floor(Date.now() / 1000);
-    const startSec = nowSec - 30 * 60;
+    const THIRTY_MINUTES_IN_SECONDS = 30 * 60;
+    const startSec = nowSec - THIRTY_MINUTES_IN_SECONDS;
     const res = await axios.get<IPromQueryResponse>(
       `${PROMETHEUS_URL}/api/v1/query_range`,
       {
