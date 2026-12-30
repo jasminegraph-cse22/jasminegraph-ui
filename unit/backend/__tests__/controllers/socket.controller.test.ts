@@ -13,6 +13,9 @@ limitations under the License.
 
 import { EventEmitter } from 'events';
 
+const UI_LISTENER_PORT = 7776;
+const INTERACTIVE_LISTENER_PORT = 7777;
+
 const server = new EventEmitter();
 const getCluster = jest.fn();
 const connect = jest.fn();
@@ -58,12 +61,12 @@ describe('Cypher WebSocket protocol', () => {
     ['7', 'match (n)-[r]-(m) return n,m,r'],
     ['9', 'match (n)-[r]-(m) where n.partitionID = 2 return n,m,r'],
   ])('sends one complete UI command for graph %s', async (graphId, query) => {
-    await submit(7776, graphId, query);
+    await submit(UI_LISTENER_PORT, graphId, query);
     expect(socket.write.mock.calls).toEqual([[`cypher|${graphId}|${query}\n`, 'utf8']]);
   });
 
   it('forwards graph rows containing prompt text and sends completion once', async () => {
-    await submit(7776, '2', 'match (n)-[r]-(m) return n,m,r');
+    await submit(UI_LISTENER_PORT, '2', 'match (n)-[r]-(m) return n,m,r');
     const row = { n: { name: 'Graph ID:' }, m: { id: 3 }, r: { eventTime: 123 } };
     socket.emit('data', Buffer.from(JSON.stringify(row) + '\r\n-1'));
     await jest.advanceTimersByTimeAsync(200);
@@ -73,7 +76,7 @@ describe('Cypher WebSocket protocol', () => {
 
   it('releases the previous query listener before reusing the connection', async () => {
     for (const graphId of ['2', '3']) {
-      await submit(7776, graphId, 'MATCH (n) RETURN n');
+      await submit(UI_LISTENER_PORT, graphId, 'MATCH (n) RETURN n');
       expect(socket.listenerCount('data')).toBe(1);
       socket.emit('data', Buffer.from('-1'));
       await jest.advanceTimersByTimeAsync(200);
@@ -83,7 +86,7 @@ describe('Cypher WebSocket protocol', () => {
   });
 
   it('waits for each prompt on the interactive listener', async () => {
-    await submit(7777, '7', 'MATCH (n) RETURN n');
+    await submit(INTERACTIVE_LISTENER_PORT, '7', 'MATCH (n) RETURN n');
     expect(socket.write.mock.calls).toEqual([['cypher\n', 'utf8']]);
     socket.emit('data', Buffer.from('Graph ID:\r\n'));
     expect(socket.write).toHaveBeenCalledTimes(2);
@@ -93,7 +96,7 @@ describe('Cypher WebSocket protocol', () => {
   });
 
   it('keeps the semantic beam search command unchanged', async () => {
-    await submit(7776, '2', 'World Cup', 'SBS');
+    await submit(UI_LISTENER_PORT, '2', 'World Cup', 'SBS');
     expect(socket.write.mock.calls).toEqual([['sbs|2|World Cup\n', 'utf8']]);
   });
 });
