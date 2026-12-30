@@ -47,6 +47,13 @@ import {
     updateKafkaStreamConfigStatusRepo,
     KafkaStreamConfigStatus,
     } from "../repository/kafka-stream-config.repository";
+import {
+    executeTelnetCommand,
+    extractFirstJsonPayload,
+    parseLegacyGraphList,
+    normalizeGraphRecord,
+    fetchGraphDataDetailsMap,
+} from "../services/jasminegraph-telnet.service";
 import fs from "fs";
 import path from "path";
 
@@ -153,179 +160,6 @@ export const telnetConnection = (connection: IConnection) => (callback: any) => 
     }
 };
 
-// Per-host mutex: only one telnet command runs at a time per JasmineGraph instance.
-// This prevents "server is busy" errors caused by concurrent page-load requests.
-const telnetLocks = new Map<string, boolean>();
-const telnetWaiters = new Map<string, Array<() => void>>();
-
-const acquireTelnetLock = (key: string): Promise<void> => {
-    if (!telnetLocks.get(key)) {
-        telnetLocks.set(key, true);
-        return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-        if (!telnetWaiters.has(key)) telnetWaiters.set(key, []);
-        telnetWaiters.get(key)!.push(resolve);
-    });
-};
-
-const releaseTelnetLock = (key: string): void => {
-    const waiters = telnetWaiters.get(key);
-
-    if (waiters && waiters.length > 0) {
-        const next = waiters.shift()!;
-        if (waiters.length === 0) {
-            telnetWaiters.delete(key);
-        }
-        next();
-        return;
-    }
-    telnetWaiters.delete(key);
-    telnetLocks.delete(key);
-};
-
-const executeTelnetCommand = async (connection: IConnection, command: string, timeoutMs: number): Promise<string> => {
-    const key = `${connection.host}:${connection.port}`;
-    await acquireTelnetLock(key);
-    try {
-        return await executeTelnetCommandRaw(connection, command, timeoutMs);
-    } finally {
-        releaseTelnetLock(key);
-    }
-};
-
-const executeTelnetCommandRaw = (connection: IConnection, command: string, timeoutMs: number): Promise<string> => {
-    return new Promise((resolve, reject) => {
-        const localSocket = net.createConnection(connection.port, connection.host);
-        const localTelnetSocket = new TelnetSocket(localSocket);
-        let commandOutput = '';
-        let settled = false;
-
-        const finalize = (error: Error | null, output: string) => {
-            if (settled) {
-                return;
-            }
-            settled = true;
-            clearTimeout(timeoutRef);
-            if ((localTelnetSocket as any)?.removeListener) {
-                (localTelnetSocket as any).removeListener('data', onData);
-                (localTelnetSocket as any).removeListener('error', onError);
-            } else if ((localTelnetSocket as any)?.off) {
-                (localTelnetSocket as any).off('data', onData);
-                (localTelnetSocket as any).off('error', onError);
-            }
-            localSocket.removeListener('error', onError);
-            localSocket.removeListener('connect', onConnect);
-            localSocket.end();
-            if (error) {
-                reject(error);
-            } else {
-                resolve(output);
-            }
-        };
-
-        const onData = (buffer: Buffer) => {
-            commandOutput += buffer.toString(UTF8_FORMAT);
-        };
-
-        const onError = (error: Error) => {
-            // ECONNRESET means JasmineGraph closed the connection after sending its response.
-            // Resolve with whatever data arrived rather than rejecting.
-            if ((error as NodeJS.ErrnoException).code === 'ECONNRESET' && commandOutput.trim()) {
-                finalize(null, commandOutput);
-            } else {
-                finalize(error, commandOutput);
-            }
-        };
-
-        const onClose = () => {
-            // Normal close after server finishes writing — resolve with accumulated data.
-            finalize(null, commandOutput);
-        };
-
-        const onConnect = () => {
-            localTelnetSocket.on('do', (option: number) => {
-                localTelnetSocket.writeWont(option);
-            });
-
-            localTelnetSocket.on('will', (option: number) => {
-                localTelnetSocket.writeDont(option);
-            });
-
-            localTelnetSocket.on('data', onData);
-            localTelnetSocket.on('error', onError);
-            localSocket.on('close', onClose);
-            localSocket.on('end', onClose);
-
-            localTelnetSocket.write(command + '\n', UTF8_FORMAT);
-        };
-
-        const timeoutRef = setTimeout(() => {
-            finalize(null, commandOutput);
-        }, timeoutMs);
-
-        localSocket.on('connect', onConnect);
-        localSocket.on('error', onError);
-    });
-};
-
-const extractFirstJsonPayload = (rawResponse: string): string | null => {
-    const trimmed = rawResponse.trim();
-    if (!trimmed) {
-        return null;
-    }
-
-    // Use whichever JSON container starts first, so an array of objects is not
-    // truncated to its inner object content (which would be invalid JSON).
-    const jsonObjectStart = trimmed.indexOf('{');
-    const jsonArrayStart = trimmed.indexOf('[');
-    const arrayFirst = jsonArrayStart !== -1 && (jsonObjectStart === -1 || jsonArrayStart < jsonObjectStart);
-
-    if (arrayFirst) {
-        const jsonArrayEnd = trimmed.lastIndexOf(']');
-        if (jsonArrayEnd > jsonArrayStart) {
-            return trimmed.substring(jsonArrayStart, jsonArrayEnd + 1);
-        }
-    }
-
-    const jsonObjectEnd = trimmed.lastIndexOf('}');
-    if (jsonObjectStart !== -1 && jsonObjectEnd > jsonObjectStart) {
-        return trimmed.substring(jsonObjectStart, jsonObjectEnd + 1);
-    }
-
-    return null;
-};
-
-const parseLegacyGraphList = (rawResponse: string): LegacyGraphRow[] => {
-    const lines = rawResponse
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter((line) => line.startsWith('|'));
-
-    return lines
-        .map((line) => {
-            const values = line.split('|').map((item) => item.trim()).filter((item) => item.length > 0);
-            if (values.length < 4) {
-                return null;
-            }
-            const parsedId = Number(values[0]);
-            if (Number.isNaN(parsedId)) {
-                return null;
-            }
-            return {
-                idgraph: parsedId,
-                name: values[1],
-                upload_path: values[2],
-                status: values[3],
-                vertexcount: 0,
-                edgecount: 0,
-                centralpartitioncount: 0,
-                partitions: [],
-            } as LegacyGraphRow;
-        })
-        .filter((row): row is LegacyGraphRow => row !== null);
-};
-
 const fetchKafkaTopicsFromServerCommand = async (connection: IConnection): Promise<string[]> => {
     const commandOutput = await executeTelnetCommand(connection, KAFKA_TOPICS_COMMAND, TIMEOUT.default);
     if (!commandOutput.trim()) {
@@ -426,7 +260,45 @@ const getGraphList = async (req: Request, res: Response) => {
         const jsonPayload = extractFirstJsonPayload(commandOutput);
         if (jsonPayload) {
             try {
-                return res.status(HTTP[200]).send(JSON.parse(jsonPayload));
+                const parsed = JSON.parse(jsonPayload);
+                if (Array.isArray(parsed)) {
+                    const normalizedRows = parsed.map((item) =>
+                        item && typeof item === 'object'
+                            ? normalizeGraphRecord(item as Record<string, unknown>)
+                            : item
+                    );
+                    const needsEnrichment = normalizedRows.some(
+                        (r) =>
+                            r &&
+                            r.vertexcount === 0 &&
+                            r.edgecount === 0 &&
+                            (!r.partitions || r.partitions.length === 0)
+                    );
+                    if (needsEnrichment) {
+                        const detailsMap = await fetchGraphDataDetailsMap(connection, TIMEOUT.default);
+                        if (detailsMap.size > 0) {
+                            const enriched = normalizedRows.map((row) => {
+                                const extra = detailsMap.get(Number(row.idgraph));
+                                if (!extra) return row;
+                                return {
+                                    ...extra,
+                                    ...row,
+                                    vertexcount: row.vertexcount > 0 ? row.vertexcount : extra.vertexcount,
+                                    edgecount: row.edgecount > 0 ? row.edgecount : extra.edgecount,
+                                    partitions: row.partitions?.length ? row.partitions : extra.partitions,
+                                    centralpartitioncount:
+                                        row.centralpartitioncount || extra.centralpartitioncount,
+                                    is_directed: row.is_directed ?? extra.is_directed,
+                                    id_algorithm: row.id_algorithm ?? extra.id_algorithm,
+                                    status: row.status || extra.status,
+                                };
+                            });
+                            return res.status(HTTP[200]).send(enriched);
+                        }
+                    }
+                    return res.status(HTTP[200]).send(normalizedRows);
+                }
+                return res.status(HTTP[200]).send(parsed);
             } catch (error) {
                 // Fallback to legacy text parser when the response is not strict JSON.
             }
@@ -434,7 +306,22 @@ const getGraphList = async (req: Request, res: Response) => {
 
         const legacyRows = parseLegacyGraphList(commandOutput);
         if (legacyRows.length > 0) {
-            return res.status(HTTP[200]).send(legacyRows);
+            const detailsMap = await fetchGraphDataDetailsMap(connection, TIMEOUT.default);
+            const enrichedLegacyRows = legacyRows.map((row) => {
+                const extra = detailsMap.get(row.idgraph);
+                if (!extra) return row;
+                return {
+                    ...row,
+                    vertexcount: row.vertexcount > 0 ? row.vertexcount : extra.vertexcount,
+                    edgecount: row.edgecount > 0 ? row.edgecount : extra.edgecount,
+                    partitions: extra.partitions,
+                    centralpartitioncount: extra.centralpartitioncount,
+                    is_directed: extra.is_directed,
+                    id_algorithm: extra.id_algorithm,
+                    status: row.status || extra.status,
+                };
+            });
+            return res.status(HTTP[200]).send(enrichedLegacyRows);
         }
 
         return res.status(HTTP[500]).send({

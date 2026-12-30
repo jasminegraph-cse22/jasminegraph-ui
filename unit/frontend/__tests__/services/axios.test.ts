@@ -75,7 +75,19 @@ describe('axios service', () => {
     expect(result.headers.Authorization).toBe('Bearer session-token');
   });
 
-  it('response interceptor refreshes token on 401 and retries original request', async () => {
+  it('authApi request interceptor dynamically attaches latest token and Cluster-ID', async () => {
+    await import('@/services/axios');
+    localStorage.setItem('auth.srv.token', 'fresh-local-token');
+    localStorage.setItem('selectedCluster', '7');
+
+    const requestInterceptor = (mockAuthApiInstance.interceptors.request.use as jest.Mock).mock.calls[0][0];
+    const result = requestInterceptor({ headers: {} });
+
+    expect(result.headers.Authorization).toBe('Bearer fresh-local-token');
+    expect(result.headers['Cluster-ID']).toBe('7');
+  });
+
+  it('authApi response interceptor refreshes token on 401 and retries original request', async () => {
     const axiosModule = await import('@/services/axios');
     localStorage.setItem('auth.srv.refresh.token', 'refresh-token');
     mockAxios.post.mockResolvedValueOnce({
@@ -83,15 +95,17 @@ describe('axios service', () => {
     });
     mockAxios.mockResolvedValueOnce({ data: { ok: true } });
 
-    const responseErrorHandler = (mockApiInstance.interceptors.response.use as jest.Mock).mock.calls[0][1];
+    const responseErrorHandler = (mockAuthApiInstance.interceptors.response.use as jest.Mock).mock.calls[0][1];
     const result = await responseErrorHandler({
       config: { headers: {} },
       response: { status: 401 },
     });
 
-    expect(mockAxios.post).toHaveBeenCalledWith('/backend/auth/refresh-token', {
-      token: 'refresh-token',
-    });
+    expect(mockAxios.post).toHaveBeenCalledWith(
+      '/backend/auth/refresh-token',
+      { refreshToken: 'refresh-token' },
+      { _isRefreshRequest: true }
+    );
     expect(localStorage.getItem('auth.srv.token')).toBe('new-access');
     expect(localStorage.getItem('auth.srv.refresh.token')).toBe('new-refresh');
     expect(mockAxios).toHaveBeenCalledWith(

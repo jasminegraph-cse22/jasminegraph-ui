@@ -21,14 +21,14 @@ import { LoadingOutlined } from "@ant-design/icons";
 import { useAppSelector } from "@/redux/hook";
 import { getUserDataByToken } from "@/services/auth-service";
 import { set_User_Data } from "@/redux/features/authData";
-import useAccessToken from "@/hooks/useAccessToken";
+import useAccessToken, { ACCESS_TOKEN, REFRESH_TOKEN } from "@/hooks/useAccessToken";
 import { IUserAccessData } from "@/types/user-types";
 
 const UserProvider = ({ children }: { children: React.ReactNode }) => {
   const router = useRouter();
   const pathName = usePathname();
   const dispatch = useDispatch();
-  const { getSrvAccessToken, isTokenExpired, refreshAccessToken } = useAccessToken();
+  const { getSrvAccessToken, isTokenExpired, refreshAccessToken, clearTokens } = useAccessToken();
   const { isUserDataFetched } = useAppSelector((state) => state.authData);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -71,8 +71,12 @@ const UserProvider = ({ children }: { children: React.ReactNode }) => {
       }
       dispatch(set_User_Data(userData));
     } catch (error) {
-      localStorage.removeItem("token");
-      localStorage.removeItem("refreshToken");
+      if (typeof clearTokens === "function") {
+        clearTokens();
+      } else {
+        localStorage.removeItem(ACCESS_TOKEN);
+        localStorage.removeItem(REFRESH_TOKEN);
+      }
       router.replace("/auth");
       message.error("An error occurred while fetching user data");
     } finally {

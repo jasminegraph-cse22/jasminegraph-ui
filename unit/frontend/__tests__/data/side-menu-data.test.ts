@@ -61,13 +61,18 @@ describe("side-menu-data", () => {
     expect(items.find((item) => item.key === Routes.SIDE_MENU_ROUTES.settings)?.disabled).toBe(true);
   });
 
-  it("calls router.push when menu onClick is invoked", () => {
+  it("calls router.push when menu onClick is invoked and keeps About enabled", () => {
     const items: any[] = getSideMenuData(router, "admin") as any[];
     const graphPanelMenuItem = items.find((item) => item.key === Routes.SIDE_MENU_ROUTES.graphPanel);
+    const aboutMenuItem = items.find((item) => item.key === Routes.SIDE_MENU_ROUTES.about);
+
+    expect(aboutMenuItem?.disabled).toBeFalsy();
 
     graphPanelMenuItem.onClick();
-
     expect(router.push).toHaveBeenCalledWith(Routes.SIDE_MENU_ROUTES.graphPanel);
+
+    aboutMenuItem.onClick();
+    expect(router.push).toHaveBeenCalledWith(Routes.SIDE_MENU_ROUTES.about);
   });
 
   it.each(["admin", "viewer"])("keeps the About item enabled for role %s", (role) => {

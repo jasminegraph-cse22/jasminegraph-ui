@@ -53,6 +53,44 @@ export default function GraphDetails() {
     getGraphsData();
   }, [])
 
+  const resolveGraphTypeLabel = (record: IGraphDetails): string => {
+    const raw = record.is_directed ?? record.type;
+    if (raw === undefined || raw === null || raw === "") {
+      return "—";
+    }
+    const normalized = String(raw).trim().toLowerCase();
+    if (raw === true || raw === 1 || normalized === "true" || normalized === "1" || normalized === "directed") {
+      return "Directed";
+    }
+    if (raw === false || raw === 0 || normalized === "false" || normalized === "0" || normalized === "undirected") {
+      return "Undirected";
+    }
+    return String(raw);
+  };
+
+  const resolveStatusTag = (rawStatus?: string) => {
+    const normalized = String(rawStatus ?? "").trim().toLowerCase();
+    if (
+      normalized === "op" ||
+      normalized === "operational" ||
+      normalized === "active" ||
+      normalized === "ready" ||
+      normalized === "2"
+    ) {
+      return <Tag color="green">Active</Tag>;
+    }
+    if (
+      normalized === "loading" ||
+      normalized === "running" ||
+      normalized === "streaming" ||
+      normalized === "constructing" ||
+      normalized === "1"
+    ) {
+      return <Tag color="processing">Loading</Tag>;
+    }
+    return <Tag color="volcano">Inactive</Tag>;
+  };
+
   const columns: TableProps<IGraphDetails>['columns'] = [
     {
       title: 'Name',
@@ -61,35 +99,29 @@ export default function GraphDetails() {
     },
     {
       title: 'Graph Type',
-      dataIndex: 'type',
+      dataIndex: 'is_directed',
       key: 'type',
+      render: (_: unknown, record: IGraphDetails) => resolveGraphTypeLabel(record),
     },
     {
       title: 'Vertex Count',
-      dataIndex: 'vertexCount',
-      key: 'vertexCount',
+      dataIndex: 'vertexcount',
+      key: 'vertexcount',
+      render: (_: unknown, record: IGraphDetails) =>
+        Number(record.vertexcount ?? record.vertexCount ?? 0).toLocaleString(),
     },
     {
       title: 'Edge Count',
-      dataIndex: 'edgeCount',
-      key: 'edgeCount',
+      dataIndex: 'edgecount',
+      key: 'edgecount',
+      render: (_: unknown, record: IGraphDetails) =>
+        Number(record.edgecount ?? record.edgeCount ?? 0).toLocaleString(),
     },
     {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      render: (_, { status }) => (
-        <>
-          {status == 'op' ? (
-            <Tag color={'green'}>
-              {"Active"}
-            </Tag>) : (
-            <Tag color={"volcano"}>
-              {"Inactive"}
-            </Tag>
-          )}
-        </>
-      ),
+      render: (_: unknown, { status }: IGraphDetails) => resolveStatusTag(status),
     },
     {
       title: 'Delete',
@@ -125,7 +157,7 @@ export default function GraphDetails() {
     <>
     <Spin spinning={loading} indicator={<LoadingOutlined spin />} fullscreen />
     <div style={{marginTop: "20px"}}>
-      <Table columns={columns} dataSource={graphs} />
+      <Table columns={columns} dataSource={graphs} rowKey="idgraph" />
     </div>
     </>
   );

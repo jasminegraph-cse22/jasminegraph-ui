@@ -60,7 +60,32 @@ jest.mock('next/navigation', () => ({
 }));
 
 jest.mock('@/redux/hook', () => ({
-  useAppSelector: (selector: any) => selector({ authData: { userData: { email: 'admin@jg.io' } } }),
+  useAppSelector: (selector: any) =>
+    selector({
+      authData: { userData: { email: 'admin@jg.io' } },
+      clusterData: { selectedCluster: null },
+      appData: {
+        versionInfo: {
+          serverVersion: 'v0.2.0',
+          serverReleaseVersion: 'v0.2.0',
+          clusterServerVersion: null,
+          uiVersion: '0.1.0',
+          releaseRepo: 'miyurud/jasminegraph',
+          loaded: true,
+        },
+      },
+    }),
+}));
+
+jest.mock('@/services/observability-service', () => ({
+  getSystemVersionInfo: jest.fn().mockResolvedValue(null),
+}));
+
+jest.mock('@/hooks/useAccessToken', () => ({
+  __esModule: true,
+  default: () => ({
+    getSrvAccessToken: () => null,
+  }),
 }));
 
 jest.mock('@/redux/features/authData', () => ({
@@ -75,10 +100,11 @@ describe('Header', () => {
     jest.clearAllMocks();
   });
 
-  it('renders app title and current user email', () => {
+  it('renders app title, server version badge, and current user email', () => {
     render(<MainHeader />);
 
     expect(screen.getByText('JasmineGraph')).toBeInTheDocument();
+    expect(screen.getByText('v0.2.0')).toBeInTheDocument();
     expect(screen.getByText('admin@jg.io')).toBeInTheDocument();
   });
 

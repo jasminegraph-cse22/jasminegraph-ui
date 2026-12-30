@@ -15,8 +15,11 @@ export interface IGraphDetails {
   idgraph: number | string,
   name: string,
   centralpartitioncount: number | string,
-  vertexcount: number
+  vertexcount: number,
   edgecount: number,
+  vertexCount?: number,
+  edgeCount?: number,
+  type?: string,
   upload_path: string,
   status: string,
   partitions: IGraphPartitionDetails[],
