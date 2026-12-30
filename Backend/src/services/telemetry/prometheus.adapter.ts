@@ -57,6 +57,17 @@ function clampPercent(val: number): number {
 }
 
 /**
+ * Converts a JasmineGraph "*_percentage" metric into a 0..100 percentage.
+ * Despite the name, JasmineGraph pushes a 0..1 ratio (StatisticsCollector.cpp),
+ * and -1 when the value is unknown, which is treated as no data (0).
+ */
+export function ratioToPercent(raw: string | undefined): number {
+  const val = parseFloat(raw ?? "");
+  if (!Number.isFinite(val) || val < 0) return 0;
+  return clampPercent(val * 100);
+}
+
+/**
  * Queries Prometheus instant API for a PromQL expression.
  */
 async function promInstantQuery(query: string): Promise<IPromQueryResponse["data"] | null> {
@@ -95,7 +106,7 @@ async function promRangeQuery(query: string): Promise<ITimeSeriesPoint[] | null>
 
     return firstSeries.values.map(([ts, rawVal]) => ({
       timeLabel: formatRelativeLabel(ts, nowSec),
-      value: clampPercent(parseFloat(rawVal)),
+      value: ratioToPercent(rawVal),
     }));
   } catch {
     return null;
@@ -125,8 +136,8 @@ async function fetchPushgatewayNodeUsage(): Promise<Record<string, IPrometheusNo
 
       if (cpuMetric !== undefined || memMetric !== undefined) {
         const usage = {
-          cpuPercent: clampPercent(parseFloat(cpuMetric ?? "0")),
-          memoryPercent: clampPercent(parseFloat(memMetric ?? "0")),
+          cpuPercent: ratioToPercent(cpuMetric),
+          memoryPercent: ratioToPercent(memMetric),
         };
         usageMap[job] = usage;
         // Also index workers by bare host so they match a node's IP address
@@ -166,11 +177,11 @@ export async function fetchNodeUsageFromPrometheus(): Promise<
       };
       for (const item of cpuData?.result || []) {
         if (!item.metric.job || !item.value) continue;
-        setUsage(item.metric.job, { cpuPercent: clampPercent(parseFloat(item.value[1])) });
+        setUsage(item.metric.job, { cpuPercent: ratioToPercent(item.value[1]) });
       }
       for (const item of memData?.result || []) {
         if (!item.metric.job || !item.value) continue;
-        setUsage(item.metric.job, { memoryPercent: clampPercent(parseFloat(item.value[1])) });
+        setUsage(item.metric.job, { memoryPercent: ratioToPercent(item.value[1]) });
       }
       if (Object.keys(usageMap).length > 0) return usageMap;
     }
@@ -187,8 +198,9 @@ export async function fetchAggregateMetricsFromPrometheus(): Promise<IAggregateR
   if (!PROMETHEUS_URL) return null;
 
   const [cpuHistory, memoryHistory] = await Promise.all([
-    promRangeQuery("avg(cpu_load_percentage)"),
-    promRangeQuery("avg(memory_usage_percentage)"),
+    // ">= 0" drops JasmineGraph's -1 "unknown" samples so they don't drag the average down
+    promRangeQuery("avg(cpu_load_percentage >= 0)"),
+    promRangeQuery("avg(memory_usage_percentage >= 0)"),
   ]);
 
   if (!cpuHistory?.length && !memoryHistory?.length) return null;
